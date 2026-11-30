@@ -4,17 +4,23 @@ import { PageTitle } from "@/components/porter/frame";
 import { Badge } from "@/components/ui/badge";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { signInWays } from "@/lib/account";
+import { hasPassword } from "@/lib/accounts";
 import { fmtAgo } from "@/lib/format";
 import { requireUser } from "@/lib/session";
+import { ProfileForm } from "./profile-form";
 
 export const dynamic = "force-dynamic";
 
 export default async function AccountPage() {
   const user = await requireUser();
-  const ways = await signInWays(getDb(), user.id);
+  const [ways, password] = await Promise.all([signInWays(getDb(), user.id), hasPassword(getDb(), user.id)]);
   return (
     <AppFrame user={user} narrow>
       <PageTitle title="Account" sub={`${user.name} · ${user.email}`} />
+      <section className="flex flex-col gap-3">
+        <h2 className="text-base font-semibold">Profile</h2>
+        <ProfileForm name={user.name} email={user.email} hasPassword={password} />
+      </section>
       <section className="flex flex-col gap-3">
         <div>
           <h2 className="text-base font-semibold">Linked accounts</h2>
