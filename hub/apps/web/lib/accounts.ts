@@ -1,5 +1,6 @@
 import { account, project, projectMember, session, user } from "@porter-hub/db";
 import { and, count, eq, isNull, ne, sql } from "drizzle-orm";
+import type { createAuth } from "./auth";
 import type { Db } from "./permissions";
 import { type Actor, audit, HttpError, staffActor } from "./projects";
 
@@ -77,4 +78,17 @@ export async function hasPassword(db: Db, userId: string) {
     .from(account)
     .where(and(eq(account.userId, userId), eq(account.providerId, "credential")));
   return !!a;
+}
+
+/** Staff send someone a password-reset link. Only for accounts that have a password. */
+export async function sendPasswordReset(
+  db: Db,
+  auth: ReturnType<typeof createAuth>,
+  actor: Actor,
+  userId: string,
+) {
+  const { staff, u } = await target(db, actor, userId);
+  if (!(await hasPassword(db, u.id))) throw new HttpError(409, "They don't sign in with a password");
+  await auth.api.requestPasswordReset({ body: { email: u.email, redirectTo: "/reset-password" } });
+  await audit(db, staff, null, "user.password_reset", u.id, { email: u.email });
 }

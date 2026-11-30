@@ -1,4 +1,5 @@
 import {
+  account,
   connect,
   member,
   organization,
@@ -10,9 +11,9 @@ import {
 } from "@porter-hub/db";
 import { runMigrations } from "@porter-hub/db/migrate";
 import { freshDb } from "@porter-hub/db/test-helper";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { deactivateUser, deleteUser, orphanedProjects, reactivateUser } from "./accounts";
+import { deactivateUser, deleteUser, orphanedProjects, reactivateUser, sendPasswordReset } from "./accounts";
 import { createAuth, type Mail } from "./auth";
 
 let fresh: Awaited<ReturnType<typeof freshDb>>;
@@ -61,16 +62,14 @@ beforeAll(async () => {
   db = conn.db;
   auth = createAuth({ db, sendMail: async (m) => void sent.push(m) });
   const now = new Date();
-  await db
-    .insert(user)
-    .values({
-      id: "staff",
-      name: "Staff",
-      email: "staff@x.test",
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+  await db.insert(user).values({
+    id: "staff",
+    name: "Staff",
+    email: "staff@x.test",
+    emailVerified: true,
+    createdAt: now,
+    updatedAt: now,
+  });
   await db.insert(organization).values({ id: "umi-org", name: "Umi", slug: "umi", createdAt: now });
   await db
     .insert(member)
@@ -121,5 +120,53 @@ describe("delete", () => {
     await deleteUser(db, STAFF, id, " CLI@x.test ");
     expect(await idOf("cli@x.test")).toBeUndefined();
     expect((await db.select().from(projectMember).where(eq(projectMember.userId, id))).length).toBe(0);
+  });
+});
+
+describe("password reset", () => {
+  const credentialRows = async (userId: string) =>
+    (
+      await db
+        .select()
+        .from(account)
+        .where(and(eq(account.userId, userId), eq(account.providerId, "credential")))
+    ).length;
+  const addUser = async (id: string, withPassword: boolean) => {
+    const now = new Date();
+    await db
+      .insert(user)
+      .values({ id, name: id, email: `${id}@x.test`, emailVerified: true, createdAt: now, updatedAt: now });
+    if (withPassword) {
+      const hash = await (await auth.$context).password.hash("old-password-123");
+      await db.insert(account).values({
+        id: `a-${id}`,
+        accountId: id,
+        providerId: "credential",
+        userId: id,
+        password: hash,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  };
+  test("reset for a password account mails a link", async () => {
+    await addUser("pw", true);
+    sent.length = 0;
+    await sendPasswordReset(db, auth, STAFF, "pw");
+    await vi.waitFor(() => expect(sent.some((m) => m.subject === "Reset your Porter password")).toBe(true));
+    const m = sent.find((x) => x.subject === "Reset your Porter password");
+    expect(m?.to).toBe("pw@x.test");
+    expect(m?.text).toContain("reset-password");
+  });
+  test("reset request for a magic-link-only user sends nothing and creates no credential account", async () => {
+    await addUser("nopw", false);
+    sent.length = 0;
+    await auth.api.requestPasswordReset({ body: { email: "nopw@x.test", redirectTo: "/reset-password" } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).toHaveLength(0);
+    expect(await credentialRows("nopw")).toBe(0);
+  });
+  test("staff reset of a user without a password is 409", async () => {
+    expect(await code(sendPasswordReset(db, auth, STAFF, "nopw"))).toBe(409);
   });
 });
