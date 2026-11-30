@@ -119,19 +119,17 @@ export function AppSidebar({
         <SidebarGroup>
           <SidebarGroupLabel>Projects</SidebarGroupLabel>
           <SidebarMenu>
-            {staff && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  className={row}
-                  isActive={!current && !here}
-                  tooltip="All projects"
-                  render={<Link href="/" aria-current={current || here ? undefined : "page"} />}
-                >
-                  <LayersIcon />
-                  <span>All projects</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                className={row}
+                isActive={!current && !here}
+                tooltip="Overview"
+                render={<Link href="/" aria-current={current || here ? undefined : "page"} />}
+              >
+                <LayersIcon />
+                <span>Overview</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
             {projects.map((p) => {
               const active = p.slug === current?.slug;
               return (

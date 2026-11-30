@@ -1,6 +1,7 @@
 import { getDb } from "@porter-hub/db";
 import { ChevronRightIcon, FolderIcon } from "lucide-react";
 import Link from "next/link";
+import { ActivityFeed, Attention } from "@/components/porter/activity-feed";
 import { AppFrame } from "@/components/porter/app-frame";
 import { Chip } from "@/components/porter/chip";
 import { PageTitle } from "@/components/porter/frame";
@@ -16,6 +17,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle }
 import { Kbd } from "@/components/ui/kbd";
 import { fmtAgo } from "@/lib/format";
 import { projectHeadline } from "@/lib/headline";
+import { attention, recentActivity } from "@/lib/overview";
 import { isStaff, listProjects } from "@/lib/projects";
 import { requireUser } from "@/lib/session";
 import { NewProjectForm } from "./new-project-form";
@@ -25,10 +27,19 @@ export const dynamic = "force-dynamic";
 // Layout and copy: docs/design/canvas/Hub-States.dc.html, "PROJECTS · EMPTY" and "PROJECTS · LIST WITH LONG NAMES".
 export default async function Home() {
   const user = await requireUser();
-  const [projects, staff] = await Promise.all([listProjects(getDb(), user), isStaff(getDb(), user)]);
+  const db = getDb();
+  const [projects, staff, needs, events] = await Promise.all([
+    listProjects(db, user),
+    isStaff(db, user),
+    attention(db, user),
+    recentActivity(db, user),
+  ]);
   return (
     <AppFrame user={user} narrow>
-      <PageTitle title="Projects" />
+      <PageTitle title="Overview" />
+      <Attention data={needs} />
+      <ActivityFeed events={events} />
+      {projects.length > 0 && <h2 className="m-0 text-base font-semibold">Projects</h2>}
       {projects.length === 0 ? (
         <Empty className="animate-enter min-h-[260px] border bg-card">
           <EmptyHeader>
