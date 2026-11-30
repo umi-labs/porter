@@ -1,6 +1,7 @@
 import { createTransport } from "nodemailer";
 
-export type Mail = { to: string; subject: string; text: string };
+/** `html` is the branded version (emails/); `text` is always sent too, for text-only clients. */
+export type Mail = { to: string; subject: string; text: string; html?: string };
 export type SendMail = (m: Mail) => Promise<void>;
 
 type Env = Record<string, string | undefined>;

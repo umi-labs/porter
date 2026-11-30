@@ -15,6 +15,7 @@
     "@porter-hub/db": "workspace:*",
     "@porter-hub/porter": "workspace:*",
     "@porter-hub/storage": "workspace:*",
+    "@react-email/components": "~0.5.7",
     "better-auth": "1.7.21",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

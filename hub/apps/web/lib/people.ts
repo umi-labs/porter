@@ -16,7 +16,7 @@ import {
   addMember,
   createInvitation,
   HttpError,
-  inviteMail,
+  inviteEmail,
   mailInvite,
   parse,
   removeMember,
@@ -169,7 +169,7 @@ export async function invitePerson(
       else out.errors.push(`${slug}: ${e.message}`);
     }
   }
-  if (expiresAt) mailInvite(send, inviteMail(email, mailed, expiresAt));
+  if (expiresAt && send) mailInvite(send, await inviteEmail(db, actor.id, email, mailed, expiresAt));
   return out;
 }
 
