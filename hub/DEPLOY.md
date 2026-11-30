@@ -320,6 +320,8 @@ Porter account; the account is then linked.
 The web sends: invitation emails, client magic links (valid for 5 minutes), email verification for password
 sign-ups, new-email confirmations and password resets (only for accounts that have a password). Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Any SMTP
 provider works (Postmark, SES, Mailgun, Google Workspace SMTP relay). Port 587 uses STARTTLS, port 465 implicit TLS.
+`SMTP_USERNAME` works in place of `SMTP_USER`, and `SMTP_FROM_ADDRESS` (with an optional `SMTP_FROM_NAME`) in place of
+`SMTP_FROM`.
 
 To check it, invite a client to a project, then ask for a magic link with that email on the sign-in page. A failed
 send is logged by `web` as `magic link mail failed: …` (or `invitation mail failed: …`,
@@ -431,7 +433,10 @@ when a run fails or an apply finishes. All of this is optional.
    `service_key.revoked_at`.
 2. **Run notices.** In Foundry, choose _Set up notifications_ on the Porter integration. Set the URL and token it
    shows as `FOUNDRY_WEBHOOK_URL` and `FOUNDRY_WEBHOOK_TOKEN`, then redeploy the worker.
-3. **Sign in with Foundry** (staff only). Register Porter as a client in Foundry with the redirect URI
+3. **Link projects to Foundry sites.** On a site in Foundry, _Migrate content with Porter_ creates (or re-links) its
+   Porter project. A project made in Porter first can be linked by hand: its Settings → Foundry site, as
+   `<org>/<project>`. The `<org>` part is the project's organisation in the sidebar switcher.
+4. **Sign in with Foundry** (staff only). Register Porter as a client in Foundry with the redirect URI
    `https://hub.example.com/api/auth/callback/foundry`. Then set `FOUNDRY_OIDC_ISSUER`
    (`https://<foundry>/api/auth`), `FOUNDRY_OIDC_CLIENT_ID` and `FOUNDRY_OIDC_CLIENT_SECRET` on `web`. The
    same staff rule as Google applies: a verified `STAFF_EMAIL_DOMAIN` address.

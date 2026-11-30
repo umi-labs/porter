@@ -45,6 +45,10 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # Alternative names (a Resend-style .env): SMTP_USERNAME for SMTP_USER; SMTP_FROM_ADDRESS + SMTP_FROM_NAME for SMTP_FROM.
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-}
     expose: ["3000"]
     volumes: [cache:/var/cache/porter-hub]
     depends_on:

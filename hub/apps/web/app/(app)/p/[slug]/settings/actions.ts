@@ -1,6 +1,7 @@
 "use server";
 import { getDb } from "@porter-hub/db";
 import { revalidatePath } from "next/cache";
+import * as foundry from "@/lib/foundry";
 import * as svc from "@/lib/projects";
 import * as secrets from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
@@ -78,4 +79,17 @@ export async function deleteSecret(slug: string, name: string) {
     if (!(e instanceof svc.HttpError && e.status === 404)) throw e; // already deleted in another tab
   }
   done(slug);
+}
+
+export async function setFoundry(slug: string, _prev: unknown, f: FormData) {
+  try {
+    const ref = f.get("clear") ? null : str(f, "ref");
+    const r = await foundry.setFoundryRef(getDb(), await requireUser(), slug, ref);
+    done(slug);
+    revalidatePath("/", "layout"); // the organisation switcher
+    return { saved: r.foundryRef };
+  } catch (e) {
+    if (e instanceof svc.HttpError) return { error: e.message };
+    throw e;
+  }
 }
