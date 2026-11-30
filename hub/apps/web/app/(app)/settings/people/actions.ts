@@ -3,8 +3,7 @@ import { getDb } from "@porter-hub/db";
 import { revalidatePath } from "next/cache";
 import * as accounts from "@/lib/accounts";
 import { getAuth } from "@/lib/auth";
-import { invitePerson } from "@/lib/people";
-import type { Role } from "@/lib/permissions";
+import { invitePerson, setAccess } from "@/lib/people";
 import * as svc from "@/lib/projects";
 import { requireUser } from "@/lib/session";
 
@@ -44,14 +43,6 @@ export async function revoke(slug: string, id: string) {
   await svc.revokeInvitation(getDb(), await staff(), slug, id);
   done();
 }
-export async function changeRole(slug: string, userId: string, role: Role) {
-  await svc.setRole(getDb(), await staff(), slug, userId, role);
-  done();
-}
-export async function remove(slug: string, userId: string) {
-  await svc.removeMember(getDb(), await staff(), slug, userId);
-  done();
-}
 
 export async function resetPassword(userId: string) {
   await accounts.sendPasswordReset(getDb(), getAuth(), await requireUser(), userId);
@@ -79,4 +70,21 @@ export async function deleteAccount(userId: string, _prev: DeleteState, f: FormD
   }
   done();
   return null;
+}
+
+export type AccessState = { ok?: true; error?: string } | null;
+/** Form: a `project` entry per ticked project and `role:<slug>` for each (see ProjectPicker). */
+export async function saveAccess(userId: string, _prev: AccessState, f: FormData): Promise<AccessState> {
+  try {
+    const items = f.getAll("project").map((s) => {
+      const slug = String(s);
+      return { slug, role: svc.parse(svc.schemas.setRole, { role: str(f, `role:${slug}`) }).role };
+    });
+    const r = await setAccess(getDb(), await staff(), userId, items);
+    done();
+    return r.errors.length ? { error: `Saved, except: ${r.errors.join("; ")}` } : { ok: true };
+  } catch (e) {
+    if (e instanceof svc.HttpError) return { error: e.message };
+    throw e;
+  }
 }

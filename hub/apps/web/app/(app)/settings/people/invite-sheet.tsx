@@ -1,10 +1,8 @@
 "use client";
 import { useActionState, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
   Sheet,
   SheetContent,
@@ -14,8 +12,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { type InviteState, invite } from "./actions";
-
-const ROLES = ["owner", "developer", "viewer", "client"];
+import { ProjectPicker } from "./project-picker";
 
 /** Invite someone (or add more projects for them) in one go: one email, any number of projects. */
 export function InviteSheet({
@@ -30,7 +27,7 @@ export function InviteSheet({
   onOpenChange: (open: boolean) => void;
 }) {
   const [state, action, pending] = useActionState<InviteState, FormData>(invite, null);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Map<string, string>>(new Map());
   // Done: close, and the table behind shows the new rows. The parent remounts this sheet on each open.
   useEffect(() => {
     if (state?.ok) onOpenChange(false);
@@ -60,47 +57,7 @@ export function InviteSheet({
                 key={email ?? "new"}
               />
             </div>
-            <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
-              <legend className="mb-1.5 text-sm font-medium">Projects</legend>
-              {projects.length === 0 && <p className="m-0 text-muted-foreground">No projects yet.</p>}
-              {projects.map((p) => {
-                const on = picked.has(p.slug);
-                return (
-                  <div
-                    key={p.slug}
-                    className="flex min-h-11 items-center gap-2.5 border-t py-1.5 first:border-t-0"
-                  >
-                    <Checkbox
-                      id={`pick-${p.slug}`}
-                      name="project"
-                      value={p.slug}
-                      checked={on}
-                      onCheckedChange={(c) =>
-                        setPicked((s) => {
-                          const n = new Set(s);
-                          if (c) n.add(p.slug);
-                          else n.delete(p.slug);
-                          return n;
-                        })
-                      }
-                    />
-                    <Label htmlFor={`pick-${p.slug}`} className="min-w-0 flex-1 truncate font-normal">
-                      {p.name}
-                    </Label>
-                    <NativeSelect
-                      name={`role:${p.slug}`}
-                      defaultValue="client"
-                      disabled={!on}
-                      aria-label={`Role in ${p.name}`}
-                    >
-                      {ROLES.map((r) => (
-                        <NativeSelectOption key={r}>{r}</NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </div>
-                );
-              })}
-            </fieldset>
+            <ProjectPicker projects={projects} picked={picked} onChange={setPicked} />
             {state?.error && (
               <p role="alert" className="m-0 text-sm text-destructive">
                 {state.error}

@@ -19,7 +19,9 @@ import {
   inviteMail,
   mailInvite,
   parse,
+  removeMember,
   schemas,
+  setRole,
   staffActor,
 } from "./projects";
 
@@ -150,5 +152,51 @@ export async function invitePerson(
     }
   }
   if (expiresAt) mailInvite(send, inviteMail(email, mailed, expiresAt));
+  return out;
+}
+
+/**
+ * Sets someone's project access to exactly `items` (live projects only): adds, changes roles and removes in one
+ * go. Each project is its own change, so one refusal (e.g. the last owner) doesn't undo the rest. Staff only.
+ */
+export async function setAccess(db: Db, actor: Actor, userId: string, items: { slug: string; role: Role }[]) {
+  const staff = await staffActor(db, actor);
+  const [u] = await db.select({ email: user.email }).from(user).where(eq(user.id, userId));
+  if (!u) throw new HttpError(404, "No such person");
+  const current = await db
+    .select({ slug: project.slug, name: project.name, role: projectMember.role })
+    .from(projectMember)
+    .innerJoin(project, eq(project.id, projectMember.projectId))
+    .where(and(eq(projectMember.userId, userId), isNull(project.archivedAt)));
+  const want = new Map(items.map((i) => [i.slug, i.role]));
+  const out = {
+    added: [] as string[],
+    changed: [] as string[],
+    removed: [] as string[],
+    errors: [] as string[],
+  };
+  const attempt = async (name: string, fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;
+      out.errors.push(`${name}: ${e.message}`);
+      return false;
+    }
+  };
+  for (const c of current) {
+    const role = want.get(c.slug);
+    if (!role) {
+      if (await attempt(c.name, () => removeMember(db, staff, c.slug, userId))) out.removed.push(c.slug);
+    } else if (role !== c.role) {
+      if (await attempt(c.name, () => setRole(db, staff, c.slug, userId, role))) out.changed.push(c.slug);
+    }
+  }
+  const had = new Set(current.map((c) => c.slug));
+  for (const [slug, role] of want) {
+    if (had.has(slug)) continue;
+    if (await attempt(slug, () => addMember(db, staff, slug, { email: u.email, role }))) out.added.push(slug);
+  }
   return out;
 }

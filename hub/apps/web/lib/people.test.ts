@@ -13,7 +13,7 @@ import { freshDb } from "@porter-hub/db/test-helper";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Mail } from "./mail";
-import { invitePerson, listPeople } from "./people";
+import { invitePerson, listPeople, setAccess } from "./people";
 import { addMember, inviteMail, listMembers, resendInvitations, staffActor } from "./projects";
 
 let fresh: Awaited<ReturnType<typeof freshDb>>;
@@ -208,5 +208,38 @@ describe("people", () => {
     expect(
       await code(invitePerson(db, { id: "outsider" }, "z@x.test", [{ slug: "acme", role: "client" }], null)),
     ).toBe(403);
+  });
+});
+
+describe("manage access", () => {
+  const rolesOf = async (userId: string) =>
+    (
+      await db
+        .select({ slug: project.slug, role: projectMember.role })
+        .from(projectMember)
+        .innerJoin(project, eq(project.id, projectMember.projectId))
+        .where(eq(projectMember.userId, userId))
+    )
+      .map((r) => `${r.slug}:${r.role}`)
+      .sort();
+  test("adds, changes and removes in one save", async () => {
+    // outsider: viewer on acme (from earlier). Make them developer on acme and add kirker as client.
+    const r = await setAccess(db, { id: "staff" }, "outsider", [
+      { slug: "acme", role: "developer" },
+      { slug: "kirker", role: "client" },
+    ]);
+    expect(r).toMatchObject({ added: ["kirker"], changed: ["acme"], removed: [], errors: [] });
+    expect(await rolesOf("outsider")).toEqual(["acme:developer", "kirker:client"]);
+    const again = await setAccess(db, { id: "staff" }, "outsider", [{ slug: "kirker", role: "client" }]);
+    expect(again.removed).toEqual(["acme"]);
+    expect(await rolesOf("outsider")).toEqual(["kirker:client"]);
+  });
+  test("the last owner can't be removed; the rest still saves", async () => {
+    const r = await setAccess(db, { id: "staff" }, "owner", []);
+    expect(r.errors).toEqual([expect.stringContaining("Acme")]);
+    expect(await rolesOf("owner")).toContain("acme:owner");
+  });
+  test("non-staff is refused", async () => {
+    expect(await code(setAccess(db, { id: "outsider" }, "owner", []))).toBe(403);
   });
 });

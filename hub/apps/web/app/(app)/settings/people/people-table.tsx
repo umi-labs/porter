@@ -7,24 +7,18 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Person } from "@/lib/people";
-import type { Role } from "@/lib/permissions";
-import { changeRole, deactivate, reactivate, remove, resend, resetPassword, revoke } from "./actions";
+import { AccessSheet } from "./access-sheet";
+import { deactivate, reactivate, resend, resetPassword, revoke } from "./actions";
 import { DeleteSheet } from "./delete-sheet";
 import { InviteSheet } from "./invite-sheet";
 
-const ROLES: Role[] = ["owner", "developer", "viewer", "client"];
 const initials = (s: string) =>
   s
     .split(/[\s@.]+/)
@@ -52,6 +46,7 @@ export function PeopleTable({
     setSheet({ email, n: opens + 1 });
   };
   const [pending, start] = useTransition();
+  const [managing, setManaging] = useState<Extract<Person, { kind: "user" }> | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; email: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -182,36 +177,7 @@ export function PeopleTable({
                   </TableCell>
                   <TableCell>
                     <RowMenu label={p.name || p.email}>
-                      <DropdownMenuItem onClick={() => openSheet(p.email)}>Add to project…</DropdownMenuItem>
-                      {p.memberships.map((m) => (
-                        <DropdownMenuSub key={m.slug}>
-                          <DropdownMenuSubTrigger>Change role in {m.project}</DropdownMenuSubTrigger>
-                          <DropdownMenuSubContent>
-                            <DropdownMenuGroup>
-                              <DropdownMenuLabel>{m.project}</DropdownMenuLabel>
-                              {ROLES.map((r) => (
-                                <DropdownMenuItem
-                                  key={r}
-                                  disabled={r === m.role}
-                                  onClick={() => run(() => changeRole(m.slug, p.id, r))}
-                                >
-                                  {r}
-                                </DropdownMenuItem>
-                              ))}
-                            </DropdownMenuGroup>
-                          </DropdownMenuSubContent>
-                        </DropdownMenuSub>
-                      ))}
-                      {p.memberships.length > 0 && <DropdownMenuSeparator />}
-                      {p.memberships.map((m) => (
-                        <DropdownMenuItem
-                          key={m.slug}
-                          variant="destructive"
-                          onClick={() => run(() => remove(m.slug, p.id))}
-                        >
-                          Remove from {m.project}
-                        </DropdownMenuItem>
-                      ))}
+                      <DropdownMenuItem onClick={() => setManaging(p)}>Manage access…</DropdownMenuItem>
                       {p.id !== me && (
                         <>
                           <DropdownMenuSeparator />
@@ -255,6 +221,7 @@ export function PeopleTable({
           </TableBody>
         </Table>
       </div>
+      <AccessSheet person={managing} projects={projects} onOpenChange={(o) => !o && setManaging(null)} />
       <DeleteSheet
         person={deleting}
         staffDomain={staffDomain}
