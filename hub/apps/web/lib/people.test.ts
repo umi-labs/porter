@@ -143,12 +143,20 @@ describe("people", () => {
     expect(late?.kind).toBe("invite");
     expect(people[0].kind).toBe("invite");
   });
-  test("service-key bots are not people", async () => {
+  test("service-key bots and the system user are not people", async () => {
     const now = new Date();
     await db.insert(user).values({
       id: "bot",
       name: "bot",
       email: "bot@service.porter.invalid",
+      emailVerified: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(user).values({
+      id: "porter-system",
+      name: "Porter (system)",
+      email: "system@porter.invalid",
       emailVerified: false,
       createdAt: now,
       updatedAt: now,

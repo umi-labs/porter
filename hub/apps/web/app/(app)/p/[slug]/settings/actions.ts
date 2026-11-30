@@ -16,6 +16,10 @@ export async function invite(slug: string, f: FormData) {
   await svc.createInvitation(getDb(), u, slug, input);
   done(slug);
 }
+export async function resend(slug: string, email: string) {
+  await svc.resendInvitations(getDb(), await requireUser(), email, slug);
+  done(slug);
+}
 export async function revoke(slug: string, id: string) {
   await svc.revokeInvitation(getDb(), await requireUser(), slug, id);
   done(slug);

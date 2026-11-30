@@ -47,7 +47,7 @@ export async function listPeople(db: Db, actor: Actor): Promise<Person[]> {
   const users = await db
     .select({ id: user.id, name: user.name, email: user.email })
     .from(user)
-    .where(notLike(user.email, "%@service.porter.invalid"))
+    .where(notLike(user.email, "%porter.invalid"))
     .orderBy(user.name);
   const ids = users.map((u) => u.id);
   if (ids.length === 0) return [];

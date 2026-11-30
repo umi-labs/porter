@@ -14,6 +14,7 @@ import {
   TerminalIcon,
   TriangleAlertIcon,
   UploadIcon,
+  UsersIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -64,6 +65,7 @@ export function AppSidebar({
   tabs = [],
   who,
   role,
+  here,
 }: {
   projects: { name: string; slug: string }[];
   staff: boolean;
@@ -71,6 +73,7 @@ export function AppSidebar({
   tabs?: Tab[];
   who: string;
   role?: string;
+  here?: "people";
 }) {
   return (
     <Sidebar collapsible="icon">
@@ -120,9 +123,9 @@ export function AppSidebar({
               <SidebarMenuItem>
                 <SidebarMenuButton
                   className={row}
-                  isActive={!current}
+                  isActive={!current && !here}
                   tooltip="All projects"
-                  render={<Link href="/" aria-current={current ? undefined : "page"} />}
+                  render={<Link href="/" aria-current={current || here ? undefined : "page"} />}
                 >
                   <LayersIcon />
                   <span>All projects</span>
@@ -147,6 +150,26 @@ export function AppSidebar({
             })}
           </SidebarMenu>
         </SidebarGroup>
+        {staff && (
+          <SidebarGroup>
+            <SidebarGroupLabel>Settings</SidebarGroupLabel>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  className={row}
+                  isActive={here === "people"}
+                  tooltip="People"
+                  render={
+                    <Link href="/settings/people" aria-current={here === "people" ? "page" : undefined} />
+                  }
+                >
+                  <UsersIcon />
+                  <span>People</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroup>
+        )}
       </SidebarContent>
       <SidebarFooter>
         <UserMenu who={who} role={role} />

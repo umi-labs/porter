@@ -18,6 +18,7 @@ export async function AppFrame({
   role,
   tabs,
   narrow,
+  here,
   children,
 }: {
   user: { id: string; name: string; email: string };
@@ -26,6 +27,8 @@ export async function AppFrame({
   role?: string;
   tabs?: Tab[];
   narrow?: boolean;
+  /** A hub-level page highlighted in the sidebar. */
+  here?: "people";
   children: ReactNode;
 }) {
   const [projects, staff, jar] = await Promise.all([
@@ -40,6 +43,7 @@ export async function AppFrame({
           projects={projects.map((p) => ({ name: p.name, slug: p.slug }))}
           staff={staff}
           current={project}
+          here={here}
           tabs={tabs}
           who={user.name || user.email}
           role={role}

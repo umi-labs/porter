@@ -150,6 +150,15 @@ export async function listProjects(db: Db, actor: Actor) {
   });
 }
 
+/** Every live project (staff pickers). */
+export async function listAllProjects(db: Db) {
+  return db
+    .select({ slug: project.slug, name: project.name })
+    .from(project)
+    .where(isNull(project.archivedAt))
+    .orderBy(project.name);
+}
+
 export async function getProject(db: Db, actor: Actor, slug: string) {
   const { project: p, role } = await access(db, actor, slug, "view");
   return { id: p.id, name: p.name, slug: p.slug, summary: p.summary, role };
