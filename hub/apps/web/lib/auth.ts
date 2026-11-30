@@ -28,6 +28,8 @@ import {
 } from "better-auth/plugins";
 import type { BetterAuthPlugin } from "better-auth/types";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { createElement } from "react";
+import { html, NewEmailEmail, ResetPasswordEmail, SignInEmail, VerifyEmail } from "@/emails/templates";
 import { type Mail, smtpMailer } from "./mail";
 
 export type { Mail };
@@ -332,10 +334,12 @@ export function createAuth(
       requireEmailVerification: true,
       // Only ever reached for accounts that already have a password (see the /request-password-reset hook).
       sendResetPassword: async ({ user: u, url }) => {
+        const page = await html(createElement(ResetPasswordEmail, { url }));
         sendMail({
           to: u.email,
           subject: "Reset your Porter password",
           text: `Choose a new password: ${url}\n\nThe link expires in 1 hour. If you didn't ask for this, ignore it.`,
+          html: page,
         }).catch((e) => console.error("password reset mail failed:", e));
       },
     },
@@ -347,6 +351,7 @@ export function createAuth(
         const change = !!stored && stored.email.toLowerCase() !== u.email.toLowerCase();
         await sendMail({
           to: u.email,
+          html: await html(createElement(change ? NewEmailEmail : VerifyEmail, { url })),
           subject: change ? "Confirm your new Porter email" : "Verify your Porter email",
           text: change
             ? `Confirm this is your new Porter email: ${url}\n\nYour email changes once you open the link.`
@@ -507,12 +512,15 @@ export function createAuth(
       magicLink({
         sendMagicLink: async ({ email, url }) => {
           // Same response whether or not anyone is invited (no account enumeration); the mail is not
-          // awaited so the response time does not tell either.
+          // awaited so the response time does not tell either. The HTML is rendered first, for everyone, so
+          // that doesn't tell either.
+          const page = await html(createElement(SignInEmail, { url }));
           if (!(await mayGetMagicLink(db, email))) return;
           sendMail({
             to: email,
             subject: "Sign in to Porter",
             text: `Sign in: ${url}\n\nThe link expires in 5 minutes.`,
+            html: page,
           }).catch((e) => console.error("magic link mail failed:", e));
         },
       }),

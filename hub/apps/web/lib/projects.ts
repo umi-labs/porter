@@ -9,7 +9,9 @@ import {
   user,
 } from "@porter-hub/db";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { createElement } from "react";
 import { z } from "zod";
+import { html, InviteEmail } from "@/emails/templates";
 import { ensureStaffOrg, staffOrgSlug } from "./auth";
 import { envMailer, type Mail, type SendMail } from "./mail";
 import { type Action, type Db, type Role, roleCan } from "./permissions";
@@ -337,7 +339,11 @@ export async function createInvitation(
     return { id: inv.id, email: inv.email, role: inv.role, expiresAt: inv.expiresAt };
   });
   // After commit, not awaited: a mail outage must not fail (or slow) the invite itself.
-  mailInvite(send, inviteMail(inv.email, [{ project: p.name, role: inv.role }], inv.expiresAt));
+  if (send)
+    mailInvite(
+      send,
+      await inviteEmail(db, actor.id, inv.email, [{ project: p.name, role: inv.role }], inv.expiresAt),
+    );
   return inv;
 }
 
@@ -360,6 +366,22 @@ export function inviteMail(to: string, items: { project: string; role: Role }[],
       "",
       `The invitation expires on ${expiresAt.toUTCString()}.`,
     ].join("\n"),
+  };
+}
+
+/** The invitation email with its branded HTML, naming who sent it. */
+export async function inviteEmail(
+  db: Db,
+  actorId: string,
+  to: string,
+  items: { project: string; role: Role }[],
+  expiresAt: Date,
+): Promise<Mail> {
+  const [by] = await db.select({ name: user.name }).from(user).where(eq(user.id, actorId));
+  const url = `${process.env.BETTER_AUTH_URL ?? ""}/sign-in`;
+  return {
+    ...inviteMail(to, items, expiresAt),
+    html: await html(createElement(InviteEmail, { projects: items, invitedBy: by?.name, url, expiresAt })),
   };
 }
 
@@ -411,7 +433,7 @@ export async function resendInvitations(
     return [...newest.values()].map((r) => ({ project: r.name, role: r.inv.role }));
   });
   if (items.length === 0) throw new HttpError(404, "No invitation to resend");
-  mailInvite(send, inviteMail(email, items, expiresAt));
+  if (send) mailInvite(send, await inviteEmail(db, actor.id, email, items, expiresAt));
   return { projects: items.length };
 }
 

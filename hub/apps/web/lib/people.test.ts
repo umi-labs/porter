@@ -176,6 +176,10 @@ describe("people", () => {
     expect(r.invited).toEqual(["acme", "kirker"]);
     expect(sent).toHaveLength(1);
     expect(sent[0].subject).toContain("2 projects");
+    // A branded HTML version alongside the text: who invited them, the projects, and a sign-in button.
+    expect(sent[0].html).toContain("/sign-in");
+    expect(sent[0].html).toContain("Kirker");
+    expect(sent[0].html).toContain("staff has invited you");
     const again = await invitePerson(db, { id: "staff" }, "two@x.test", items, send);
     expect(again.skipped).toEqual(["acme", "kirker"]);
     expect(sent).toHaveLength(1);

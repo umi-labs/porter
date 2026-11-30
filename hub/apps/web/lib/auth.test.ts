@@ -203,6 +203,7 @@ describe("magic link", () => {
     expect(sent[0].to).toBe("Client@Acme.example");
     const link = sent[0].text.match(/https?:\/\/\S+/)?.[0] ?? "";
     expect(link).toContain("/api/auth/magic-link/verify?token=");
+    expect(sent.at(-1)?.html).toContain("/api/auth/magic-link/verify?token=");
     const res = await verify(link);
     expect(res).toMatchObject({ token: expect.any(String) });
 
