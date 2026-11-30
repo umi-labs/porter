@@ -302,8 +302,8 @@ describe("snapshot queries", () => {
     ]);
   });
   test("url filters: mapped or not, and search", () => {
-    expect(urlsPage(snapDir, 1, { show: "unmapped" })?.rows.map((r) => r.url)).toEqual(["/gone"]);
-    expect(urlsPage(snapDir, 1, { show: "mapped" })).toMatchObject({ total: 1 });
+    expect(urlsPage(snapDir, 1, { mapping: ["unmapped"] })?.rows.map((r) => r.url)).toEqual(["/gone"]);
+    expect(urlsPage(snapDir, 1, { mapping: ["mapped"] })).toMatchObject({ total: 1 });
     expect(urlsPage(snapDir, 1, { q: "abo" })?.rows.map((r) => r.url)).toEqual(["/about"]);
     // LIKE wildcards are literal.
     expect(urlsPage(snapDir, 1, { q: "%" })?.total).toBe(0);
@@ -315,19 +315,86 @@ describe("snapshot queries", () => {
       ...Array.from({ length: 10 }, (_, i) => `issue 12${i}`),
     ]);
     expect(p?.kinds).toEqual([{ key: "broken-link", n: 11 }]);
-    expect(issuesPage(snapDir, 1, true, { kind: "missing-media" })?.total).toBe(0);
-    expect(issuesPage(snapDir, 1, true, { severity: "warning" })?.total).toBe(250);
+    expect(issuesPage(snapDir, 1, true, { kind: ["missing-media"] })?.total).toBe(0);
+    expect(issuesPage(snapDir, 1, true, { severity: ["warning"] })?.total).toBe(250);
     // Share links never search messages: q is ignored rather than leaking via counts.
     expect(issuesPage(snapDir, 1, false, { q: "issue 12" })?.total).toBe(250);
   });
-  test("filters from search params ignore junk", () => {
-    expect(issueFilter({ status: "x", kind: ["a", "b"], q: "  hi " })).toEqual({
-      kind: undefined,
-      severity: undefined,
+  test("filters from search params: comma lists, junk ignored", () => {
+    expect(
+      issueFilter({ status: "x", kind: "broken-link,Bad Kind!", severity: "warning,bogus", q: "  hi " }),
+    ).toEqual({
+      kind: ["broken-link"],
+      severity: ["warning"],
+      stage: undefined,
       status: "open",
       q: "hi",
+      group: undefined,
     });
-    expect(urlFilter({ show: "nope" })).toEqual({ show: undefined, q: undefined });
+    expect(issueFilter({ group: "stage" }).group).toBe("stage");
+    expect(issueFilter({ group: "nope" }).group).toBeUndefined();
+    expect(urlFilter({ show: "nope" })).toMatchObject({ mapping: undefined, q: undefined });
+    // The old ?show= links still work.
+    expect(urlFilter({ show: "unmapped" }).mapping).toEqual(["unmapped"]);
+    expect(urlFilter({ mapping: "mapped,unmapped", status: "4xx,9xx", group: "section" })).toMatchObject({
+      mapping: ["mapped", "unmapped"],
+      status: ["4xx"],
+      group: "section",
+    });
+  });
+  test("multi-value filters, per-field counts and grouping", () => {
+    const d = mkdtempSync(join(work, "mix-"));
+    makeProjectDb(join(d, "project.db"), { issues: 0 });
+    const db = new DatabaseSync(join(d, "project.db"));
+    const ins = db.prepare(
+      "INSERT INTO issues (id,kind,severity,item_id,stage,message,resolution) VALUES (?,?,?,'',?,?,?)",
+    );
+    ins.run("1", "missing-media", "warning", "normalise", "m1", "open");
+    ins.run("2", "access-gap", "warning", "analyse", "a1", "open");
+    ins.run("3", "access-gap", "error", "extract", "a2", "open");
+    ins.run("4", "broken-link", "info", "analyse", "b1", "resolved");
+    const r = db.prepare("INSERT INTO items (id,kind,data) VALUES (?,'route',?)");
+    r.run("u1", JSON.stringify({ url: "https://s.com/blog/a", http_status: 200, target: "none" }));
+    r.run("u2", JSON.stringify({ url: "https://s.com/blog/b", http_status: 301, target: { media: "m" } }));
+    r.run("u3", JSON.stringify({ url: "https://s.com/", http_status: 500, target: "none" }));
+    db.close();
+
+    const both = issuesPage(d, 1, true, { kind: ["missing-media", "access-gap"] });
+    expect(both?.total).toBe(3);
+    expect(issuesPage(d, 1, true, { severity: ["error", "info"], status: "all" })?.total).toBe(2);
+    expect(issuesPage(d, 1, true, { stage: ["analyse"] })?.total).toBe(1);
+    // Each field's counts ignore that field's own filter, so they say what ticking another value would add.
+    expect(
+      issuesPage(d, 1, true, { kind: ["access-gap"] })
+        ?.kinds.map((k) => k.key)
+        .sort(),
+    ).toEqual(["access-gap", "missing-media"]);
+    expect(
+      issuesPage(d, 1, true, {})
+        ?.stages.map((k) => k.key)
+        .sort(),
+    ).toEqual(["analyse", "extract", "normalise"]);
+    const grouped = issuesPage(d, 1, true, { group: "kind" });
+    expect(grouped?.rows.map((x) => x.group)).toEqual(["access-gap", "access-gap", "missing-media"]);
+
+    expect(urlsPage(d, 1, { status: ["5xx", "3xx"] })?.rows.map((x) => x.url)).toEqual([
+      "https://s.com/",
+      "https://s.com/blog/b",
+    ]);
+    expect(urlsPage(d, 1, { target: ["media"] })?.rows.map((x) => x.url)).toEqual(["https://s.com/blog/b"]);
+    // (the base fixture adds /about 200 and /gone 404)
+    expect(
+      urlsPage(d, 1, {})
+        ?.statuses.map((x) => x.key)
+        .sort(),
+    ).toEqual(["2xx", "3xx", "4xx", "5xx"]);
+    const bySection = urlsPage(d, 1, { group: "section", q: "s.com" });
+    expect(bySection?.rows.map((x) => x.group)).toEqual(["(home)", "blog", "blog"]);
+    // The structure views see the same filters.
+    expect(urlRows(d, { mapping: ["unmapped"], q: "s.com" })?.map((x) => x.url)).toEqual([
+      "https://s.com/",
+      "https://s.com/blog/a",
+    ]);
   });
   test("an older snapshot missing a table gives null, not a crash", () => {
     const d = mkdtempSync(join(work, "old-"));

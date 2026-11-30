@@ -5,11 +5,11 @@ import { forbidden, notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { Banner, type Tone } from "@/components/porter/banner";
 import { Chip, Stale, type State } from "@/components/porter/chip";
+import { FilterBar, type FilterField } from "@/components/porter/filter-bar";
 import { Resolution, SeverityTag } from "@/components/porter/severity";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty as EmptyBox, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import {
   Pagination,
   PaginationContent,
@@ -538,57 +538,61 @@ export function Overview({
 }
 
 /** A filter as a row of links; the current one is filled. Changing a filter goes back to page 1. */
-export function FilterChips({
-  label,
-  options,
-  current,
-  href,
+
+/** Text search as a plain GET form, so it works without JS and the URL can be shared. */
+
+/** A table card: toolbar on top, the table, pagination at the bottom. */
+function TableCard({
+  toolbar,
+  children,
+  footer,
 }: {
-  label: string;
-  options: { value?: string; text: string; n?: number }[];
-  current?: string;
-  href: (value?: string) => string;
+  toolbar: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
 }) {
   return (
-    <nav aria-label={label} className="flex flex-wrap items-center gap-1.5">
-      <span className="mr-1 text-xs text-muted-foreground">{label}</span>
-      {options.map((o) => {
-        const on = (o.value ?? "") === (current ?? "");
-        return (
-          <Badge
-            key={o.value ?? ""}
-            variant={on ? "default" : "outline"}
-            className="h-7 px-2.5"
-            render={<Link href={href(o.value)} aria-current={on ? "true" : undefined} />}
-          >
-            {o.text}
-            {o.n != null && <span className="tabular-nums opacity-70">{fmtNum(o.n)}</span>}
-          </Badge>
-        );
-      })}
-    </nav>
+    <Card className="min-w-0 gap-0 py-0 text-sm">
+      <div className="p-3">{toolbar}</div>
+      {/* DataTable bleeds out by -mx-4 to the card edges; this padding is what it bleeds from. */}
+      <div className="min-w-0 px-4">{children}</div>
+      {footer && <div className="flex justify-end border-t px-3 py-2">{footer}</div>}
+    </Card>
   );
 }
 
-/** Text search as a plain GET form, so it works without JS and the URL can be shared. */
-function SearchBox({
-  base,
-  params,
-  value,
-  placeholder,
-}: {
-  base: string;
-  params: Record<string, string | undefined>;
-  value?: string;
-  placeholder: string;
-}) {
-  return (
-    <form method="get" action={base} className="w-full sm:w-72">
-      {Object.entries(params).map(([k, v]) => v && <input key={k} type="hidden" name={k} value={v} />)}
-      <Input name="q" type="search" defaultValue={value} placeholder={placeholder} aria-label={placeholder} />
-    </form>
-  );
+/** Table rows with a header row each time the group changes (rows arrive sorted by group). */
+function grouped<T extends { group?: string }>(
+  rows: T[],
+  cols: number,
+  label: (g: string) => ReactNode,
+  row: (r: T, i: number) => ReactNode,
+) {
+  const out: ReactNode[] = [];
+  let last: string | undefined;
+  rows.forEach((r, i) => {
+    if (r.group !== undefined && r.group !== last) {
+      last = r.group;
+      out.push(
+        <TableRow key={`g:${r.group}`} className="bg-muted/50 hover:bg-muted/50">
+          <TableCell colSpan={cols} className="py-1.5 text-xs font-semibold">
+            {label(r.group)}
+          </TableCell>
+        </TableRow>,
+      );
+    }
+    out.push(row(r, i));
+  });
+  return out;
 }
+
+const countOf = (xs: { key: string; n: number }[], k: string) => xs.find((x) => x.key === k)?.n;
+const groupLabel = (name: ReactNode, n?: number) => (
+  <span className="flex items-center gap-2">
+    {name}
+    {n != null && <span className="font-normal text-muted-foreground tabular-nums">{fmtNum(n)}</span>}
+  </span>
+);
 
 export function IssuesView({
   snap,
@@ -606,93 +610,144 @@ export function IssuesView({
   const p = issuesPage(snap.dir, page, full, filter);
   if (!p) return <Missing snap={snap} />;
   const params = {
-    status: full ? filter.status : undefined,
-    kind: filter.kind,
-    severity: filter.severity,
+    status: full && filter.status === "all" ? "all" : undefined,
+    kind: filter.kind?.join(","),
+    severity: filter.severity?.join(","),
+    stage: full ? filter.stage?.join(",") : undefined,
     q: full ? filter.q : undefined,
+    group: filter.group,
   };
-  const href = (k: keyof typeof params) => (v?: string) => withQuery(base, { ...params, [k]: v });
-  const sum = (xs: { n: number }[]) => xs.reduce((t, x) => t + x.n, 0);
+  const opts = (xs: { key: string; n: number }[]) =>
+    xs.map((x) => ({ value: x.key, label: x.key, count: x.n }));
+  const fields: FilterField[] = [
+    ...(full
+      ? [
+          {
+            key: "status",
+            label: "Status",
+            type: "enum" as const,
+            single: true,
+            fallback: "open",
+            options: [
+              { value: "open", label: "Open" },
+              { value: "all", label: "Open and resolved" },
+            ],
+          },
+        ]
+      : []),
+    { key: "severity", label: "Severity", type: "enum", options: opts(p.severities) },
+    { key: "kind", label: "Kind", type: "enum", options: opts(p.kinds) },
+    ...(full
+      ? [
+          { key: "stage", label: "Stage", type: "enum" as const, options: opts(p.stages) },
+          { key: "q", label: "Message", type: "text" as const, placeholder: "words…" },
+        ]
+      : []),
+  ];
+  const head = [
+    "Kind",
+    "Severity",
+    ...(full ? ["Message"] : []),
+    "Item",
+    ...(full ? ["Stage", "Resolution"] : []),
+  ];
+  const groups = { kind: p.kinds, severity: p.severities, stage: p.stages };
   return (
-    <Section
-      title={full ? `Issues in v${snap.version.number}` : `Open issues in v${snap.version.number}`}
-      action={<Pager base={base} p={p} params={params} />}
-    >
-      <div className="flex flex-col gap-3 pb-4">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          {full && (
-            <FilterChips
-              label="Show"
-              current={filter.status}
-              href={href("status")}
-              options={[{ text: "Open" }, { value: "all", text: "Open and resolved" }]}
-            />
-          )}
-          <FilterChips
-            label="Severity"
-            current={filter.severity}
-            href={href("severity")}
-            options={[
-              { text: "All", n: sum(p.severities) },
-              ...["error", "warning", "info"]
-                .map((v) => ({ value: v, text: v, n: p.severities.find((x) => x.key === v)?.n ?? 0 }))
-                .filter((o) => o.n > 0 || o.value === filter.severity),
-            ]}
-          />
-          {full && (
-            <SearchBox
-              base={base}
-              params={{ ...params, q: undefined }}
-              value={filter.q}
-              placeholder="Search messages"
-            />
-          )}
-        </div>
-        <FilterChips
-          label="Kind"
-          current={filter.kind}
-          href={href("kind")}
-          options={[
-            { text: "All", n: sum(p.kinds) },
-            ...p.kinds.map((k) => ({ value: k.key, text: k.key, n: k.n })),
-          ]}
+    <TableCard
+      toolbar={
+        <FilterBar
+          fields={fields}
+          group={{
+            options: [
+              { value: "kind", label: "Kind" },
+              { value: "severity", label: "Severity" },
+              ...(full ? [{ value: "stage", label: "Stage" }] : []),
+            ],
+          }}
         />
-      </div>
+      }
+      footer={p.total > 0 && <Pager base={base} p={p} params={params} />}
+    >
       {p.total === 0 ? (
-        <p className="m-0 text-muted-foreground">No issues match.</p>
+        <p className="m-0 p-4 text-muted-foreground">No issues match.</p>
       ) : (
-        <DataTable
-          head={[
-            "Kind",
-            "Severity",
-            ...(full ? ["Message"] : []),
-            "Item",
-            ...(full ? ["Stage", "Resolution"] : []),
-          ]}
-        >
-          {p.rows.map((r, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: rows are a static page
-            <TableRow key={i}>
-              <TableCell className="font-mono text-xs">{r.kind}</TableCell>
-              <TableCell>
-                <SeverityTag severity={r.severity} />
-              </TableCell>
-              {full && (
-                <TableCell className="min-w-[240px] whitespace-normal break-words">
-                  {"message" in r ? r.message : ""}
+        <DataTable head={head}>
+          {grouped(
+            p.rows,
+            head.length,
+            (g) => groupLabel(g, filter.group ? countOf(groups[filter.group], g) : undefined),
+            (r, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: rows are a static page
+              <TableRow key={i}>
+                <TableCell className="font-mono text-xs">{r.kind}</TableCell>
+                <TableCell>
+                  <SeverityTag severity={r.severity} />
                 </TableCell>
-              )}
-              <TableCell className="whitespace-normal break-words">{r.itemTitle ?? ""}</TableCell>
-              {full && <TableCell>{"stage" in r ? r.stage : ""}</TableCell>}
-              {full && (
-                <TableCell>{"resolution" in r ? <Resolution value={r.resolution ?? ""} /> : ""}</TableCell>
-              )}
-            </TableRow>
-          ))}
+                {full && (
+                  <TableCell className="min-w-[240px] whitespace-normal break-words">
+                    {"message" in r ? r.message : ""}
+                  </TableCell>
+                )}
+                <TableCell className="whitespace-normal break-words">{r.itemTitle ?? ""}</TableCell>
+                {full && <TableCell>{"stage" in r ? r.stage : ""}</TableCell>}
+                {full && (
+                  <TableCell>{"resolution" in r ? <Resolution value={r.resolution ?? ""} /> : ""}</TableCell>
+                )}
+              </TableRow>
+            ),
+          )}
         </DataTable>
       )}
-    </Section>
+    </TableCard>
   );
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  "2xx": "2xx OK",
+  "3xx": "3xx Redirect",
+  "4xx": "4xx Not found / gone",
+  "5xx": "5xx Server error",
+  none: "No status",
+};
+
+/** The URL fields and grouping, shared by the table and the structure views (same filters apply to both). */
+export function urlFilterFields(counts: {
+  counts: { mapped: number; unmapped: number };
+  statuses: { key: string; n: number }[];
+  targets: { key: string; n: number }[];
+}): FilterField[] {
+  return [
+    {
+      key: "mapping",
+      label: "Mapping",
+      type: "enum",
+      options: [
+        { value: "unmapped", label: "Not mapped", count: counts.counts.unmapped },
+        { value: "mapped", label: "Mapped", count: counts.counts.mapped },
+      ],
+    },
+    {
+      key: "status",
+      label: "Old status",
+      type: "enum",
+      options: counts.statuses.map((x) => ({
+        value: x.key,
+        label: STATUS_LABEL[x.key] ?? x.key,
+        count: x.n,
+      })),
+    },
+    {
+      key: "target",
+      label: "Maps to",
+      type: "enum",
+      options: counts.targets.map((x) => ({
+        value: x.key,
+        label: x.key === "none" ? "Nothing" : x.key,
+        count: x.n,
+      })),
+    },
+    { key: "q", label: "URL", type: "text", placeholder: "part of a URL…" },
+  ];
 }
 
 export function UrlsView({
@@ -700,55 +755,89 @@ export function UrlsView({
   page,
   base,
   filter = {},
+  end,
 }: {
   snap: Snapshot;
   page: number;
   base: string;
   filter?: UrlFilter;
+  /** Extra toolbar controls (the view switcher). */
+  end?: ReactNode;
 }) {
   const p = urlsPage(snap.dir, page, filter);
   if (!p) return <Missing snap={snap} />;
-  const params = { show: filter.show, q: filter.q };
+  const params = {
+    mapping: filter.mapping?.join(","),
+    status: filter.status?.join(","),
+    target: filter.target?.join(","),
+    q: filter.q,
+    group: filter.group,
+  };
+  const groupCount = (g: string) =>
+    filter.group === "status"
+      ? countOf(p.statuses, g)
+      : filter.group === "mapping"
+        ? countOf(
+            [
+              { key: "mapped", n: p.counts.mapped },
+              { key: "unmapped", n: p.counts.unmapped },
+            ],
+            g,
+          )
+        : undefined;
+  const groupName = (g: string) =>
+    filter.group === "status"
+      ? (STATUS_LABEL[g] ?? g)
+      : filter.group === "mapping"
+        ? g === "mapped"
+          ? "Mapped"
+          : "Not mapped"
+        : `/${g === "(home)" ? "" : g}`;
   return (
-    <Section title={`URLs in v${snap.version.number}`} action={<Pager base={base} p={p} params={params} />}>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pb-4">
-        <FilterChips
-          label="Show"
-          current={filter.show}
-          href={(v) => withQuery(base, { ...params, show: v })}
-          options={[
-            { text: "All", n: p.counts.all },
-            { value: "unmapped", text: "Not mapped", n: p.counts.unmapped },
-            { value: "mapped", text: "Mapped", n: p.counts.mapped },
-          ]}
+    <TableCard
+      toolbar={
+        <FilterBar
+          fields={urlFilterFields(p)}
+          group={{
+            options: [
+              { value: "section", label: "Section" },
+              { value: "status", label: "Old status" },
+              { value: "mapping", label: "Mapping" },
+            ],
+          }}
+          end={end}
         />
-        <SearchBox base={base} params={{ show: filter.show }} value={filter.q} placeholder="Search URLs" />
-      </div>
+      }
+      footer={p.total > 0 && <Pager base={base} p={p} params={params} />}
+    >
       {p.total === 0 ? (
-        <p className="m-0 text-muted-foreground">No URLs match.</p>
+        <p className="m-0 p-4 text-muted-foreground">No URLs match.</p>
       ) : (
         <DataTable head={["URL", "Old status", "Maps to"]}>
-          {p.rows.map((r, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: rows are a static page
-            <TableRow key={i}>
-              <TableCell className="max-w-[480px] font-mono text-xs whitespace-normal break-all">
-                {r.url}
-              </TableCell>
-              <TableCell className="tabular-nums">{r.status ?? ""}</TableCell>
-              <TableCell className="whitespace-normal break-words">
-                {r.target === "none" ? (
-                  <span className="text-err">Not mapped</span>
-                ) : (
-                  <>
-                    <span className="text-muted-foreground">{r.target}</span>
-                    {r.targetTitle && <> · {r.targetTitle}</>}
-                  </>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
+          {grouped(
+            p.rows,
+            3,
+            (g) => groupLabel(groupName(g), groupCount(g)),
+            (r, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: rows are a static page
+              <TableRow key={i}>
+                <TableCell className="font-mono text-xs whitespace-normal break-all">{r.url}</TableCell>
+                <TableCell className="tabular-nums">{r.status ?? ""}</TableCell>
+                <TableCell className="whitespace-normal break-words">
+                  {r.target === "none" ? (
+                    <span className="text-err">Not mapped</span>
+                  ) : (
+                    <>
+                      <span className="text-muted-foreground">{r.target}</span>
+                      {r.targetTitle ? <> · {r.targetTitle}</> : null}
+                    </>
+                  )}
+                </TableCell>
+              </TableRow>
+            ),
+          )}
         </DataTable>
       )}
-    </Section>
+    </TableCard>
   );
 }

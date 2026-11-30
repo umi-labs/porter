@@ -187,31 +187,47 @@ export function overview(dir: string, summary?: unknown) {
   };
 }
 
-export type IssueFilter = { kind?: string; severity?: string; status?: "open" | "all"; q?: string };
+export type IssueGroup = "kind" | "severity" | "stage";
+export type IssueFilter = {
+  kind?: string[];
+  severity?: string[];
+  stage?: string[];
+  status?: "open" | "all";
+  q?: string;
+  group?: IssueGroup;
+};
 const like = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+const marks = (xs: unknown[]) => xs.map(() => "?").join(",");
 
 /**
- * Issues, filtered and paged, with per-kind and per-severity counts for the filter chips (counted under
- * the other filters, so each chip says what clicking it would show). `full` (view_raw members) adds
- * message, stage, resolution and item id, and allows searching messages. Share views get only kind,
- * severity and item title, open issues only: messages can echo field or submission values.
+ * Issues, filtered and paged, with counts per kind, severity and stage for the filter bar (each counted under
+ * the other filters, so a count says what adding that value would show). `group` sorts by that field first and
+ * tags each row with it. `full` (view_raw members) adds message, stage, resolution and item id, and allows
+ * searching messages and filtering by stage. Share views get only kind, severity and item title, open issues
+ * only: messages can echo field or submission values.
  */
 export function issuesPage(dir: string, page: number, full: boolean, f: IssueFilter = {}) {
   return withDb(dir, (q) => {
-    const where = (skip?: "kind" | "severity") => {
+    type Field = "kind" | "severity" | "stage";
+    const where = (skip?: Field) => {
       const w = ["i.deleted_at IS NULL"];
       const a: string[] = [];
       if (!full || f.status !== "all") w.push("i.resolution = 'open'");
-      const add = (sql: string, v: string) => {
-        w.push(sql);
-        a.push(v);
+      const any = (col: Field, vs?: string[]) => {
+        if (!vs?.length || skip === col || (col === "stage" && !full)) return;
+        w.push(`i.${col} IN (${marks(vs)})`);
+        a.push(...vs);
       };
-      if (f.kind && skip !== "kind") add("i.kind = ?", f.kind);
-      if (f.severity && skip !== "severity") add("i.severity = ?", f.severity);
-      if (full && f.q) add("i.message LIKE ? ESCAPE '\\'", like(f.q));
+      any("kind", f.kind);
+      any("severity", f.severity);
+      any("stage", f.stage);
+      if (full && f.q) {
+        w.push("i.message LIKE ? ESCAPE '\\'");
+        a.push(like(f.q));
+      }
       return { sql: w.join(" AND "), a };
     };
-    const count = (by: "kind" | "severity") => {
+    const count = (by: Field) => {
       const { sql, a } = where(by);
       return q(
         `SELECT i.${by} AS k, count(*) AS n FROM issues i WHERE ${sql} GROUP BY i.${by} ORDER BY n DESC, k`,
@@ -219,19 +235,23 @@ export function issuesPage(dir: string, page: number, full: boolean, f: IssueFil
       ).map((r) => ({ key: String(r.k), n: Number(r.n) }));
     };
     const { sql, a } = where();
+    const group = f.group === "stage" && !full ? undefined : f.group;
     const total = Number(q(`SELECT count(*) AS n FROM issues i WHERE ${sql}`, ...a)[0].n);
+    const sev = "CASE i.severity WHEN 'error' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END";
+    const order = group ? `${group === "severity" ? sev : `i.${group}`}, ${sev}, i.id` : `${sev}, i.id`;
     const rows = q(
       `SELECT i.kind, i.severity, i.message, i.stage, i.resolution, i.item_id,
          (SELECT coalesce(json_extract(t.data, '$.title'), json_extract(t.data, '$.filename'))
             FROM items t WHERE t.id = i.item_id) AS item_title
        FROM issues i WHERE ${sql}
-       ORDER BY CASE i.severity WHEN 'error' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, i.id LIMIT ${PAGE_SIZE} OFFSET ?`,
+       ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ?`,
       ...a,
       (page - 1) * PAGE_SIZE,
     ).map((r) => ({
       kind: String(r.kind),
       severity: String(r.severity),
       itemTitle: r.item_title == null ? null : String(r.item_title),
+      ...(group ? { group: String(r[group]) } : {}),
       ...(full
         ? {
             message: String(r.message),
@@ -241,75 +261,140 @@ export function issuesPage(dir: string, page: number, full: boolean, f: IssueFil
           }
         : {}),
     }));
-    return { ...pageOf(rows, total, page), kinds: count("kind"), severities: count("severity") };
+    return {
+      ...pageOf(rows, total, page),
+      kinds: count("kind"),
+      severities: count("severity"),
+      stages: full ? count("stage") : [],
+    };
   });
 }
 
 type Sp = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) =>
   typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : undefined;
+/** A comma list from a search param, keeping only values that pass `ok`; undefined when none do. */
+const list = (v: string | string[] | undefined, ok: (x: string) => boolean) => {
+  const xs = (one(v) ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter((x) => x && ok(x));
+  return xs.length ? [...new Set(xs)].slice(0, 50) : undefined;
+};
+const token = (x: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(x);
+const oneOf =
+  <T extends string>(...xs: T[]) =>
+  (x: string): x is T =>
+    (xs as string[]).includes(x);
+
 /** Filters from a page's search params; anything unexpected is ignored. */
 export const issueFilter = (sp: Sp): IssueFilter => ({
-  kind: one(sp.kind),
-  severity: one(sp.severity),
+  kind: list(sp.kind, token),
+  severity: list(sp.severity, oneOf("error", "warning", "info")),
+  stage: list(sp.stage, token),
   status: sp.status === "all" ? "all" : "open",
   q: one(sp.q),
+  group: [one(sp.group)].find((g) => g && oneOf("kind", "severity", "stage")(g)) as IssueGroup | undefined,
 });
+
+export type UrlGroup = "section" | "status" | "mapping";
+export type UrlFilter = {
+  mapping?: ("mapped" | "unmapped")[];
+  status?: ("2xx" | "3xx" | "4xx" | "5xx" | "none")[];
+  target?: string[];
+  q?: string;
+  group?: UrlGroup;
+};
 export const urlFilter = (sp: Sp): UrlFilter => ({
-  show: sp.show === "mapped" || sp.show === "unmapped" ? sp.show : undefined,
+  // `show=` is the old single-choice param; old links keep working.
+  mapping: list(sp.mapping ?? sp.show, oneOf("mapped", "unmapped")) as UrlFilter["mapping"],
+  status: list(sp.status, oneOf("2xx", "3xx", "4xx", "5xx", "none")) as UrlFilter["status"],
+  target: list(sp.target, token),
   q: one(sp.q),
+  group: [one(sp.group)].find((g) => g && oneOf("section", "status", "mapping")(g)) as UrlGroup | undefined,
 });
 
-export type UrlFilter = { show?: "unmapped" | "mapped"; q?: string };
+/** SQL for one route's derived fields (url, status class, mapping, target type, first path section). */
+const U = {
+  url: "json_extract(r.data, '$.url')",
+  mapping: "CASE json_type(r.data, '$.target') WHEN 'object' THEN 'mapped' ELSE 'unmapped' END",
+  status:
+    "CASE WHEN json_extract(r.data, '$.http_status') IS NULL THEN 'none' ELSE (CAST(json_extract(r.data, '$.http_status') AS INTEGER) / 100) || 'xx' END",
+  target:
+    "CASE json_type(r.data, '$.target') WHEN 'object' THEN (SELECT key FROM json_each(r.data, '$.target')) ELSE 'none' END",
+};
+// Path after the host (or the whole relative url), then its first segment; the site root is "(home)".
+const PATH = `ltrim(CASE WHEN instr(${U.url}, '://') > 0 THEN CASE WHEN instr(substr(${U.url}, instr(${U.url}, '://') + 3), '/') > 0 THEN substr(substr(${U.url}, instr(${U.url}, '://') + 3), instr(substr(${U.url}, instr(${U.url}, '://') + 3), '/')) ELSE '' END ELSE coalesce(${U.url}, '') END, '/')`;
+const SECTION = `CASE WHEN ${PATH} = '' THEN '(home)' WHEN instr(${PATH}, '/') > 0 THEN substr(${PATH}, 1, instr(${PATH}, '/') - 1) ELSE ${PATH} END`;
 
-/** The adapter's routes (see ROUTES), filtered and paged; `counts` are per `show` under the search. */
+function urlWhere(f: UrlFilter, skip?: "mapping" | "status" | "target") {
+  const w: string[] = [];
+  const a: string[] = [];
+  const any = (col: "mapping" | "status" | "target", vs?: string[]) => {
+    if (!vs?.length || skip === col) return;
+    w.push(`${U[col]} IN (${marks(vs)})`);
+    a.push(...vs);
+  };
+  any("mapping", f.mapping);
+  any("status", f.status);
+  any("target", f.target);
+  if (f.q) {
+    w.push(`${U.url} LIKE ? ESCAPE '\\'`);
+    a.push(like(f.q));
+  }
+  return { sql: w.map((x) => ` AND ${x}`).join(""), a };
+}
+
+/** The adapter's routes (see ROUTES), filtered, grouped and paged, with per-field counts for the filter bar. */
 export function urlsPage(dir: string, page: number, f: UrlFilter = {}) {
   const adapter = adapterOf(dir);
   return withDb(dir, (q) => {
-    const MAPPED = "json_type(r.data, '$.target') = 'object'";
-    const search = f.q ? " AND json_extract(r.data, '$.url') LIKE ? ESCAPE '\\'" : "";
-    const sa = f.q ? [like(f.q)] : [];
-    const [c] = q(
-      `SELECT count(*) AS total, coalesce(sum(${MAPPED}), 0) AS mapped FROM items r WHERE ${R_ROUTES}${search}`,
-      adapter,
-      ...sa,
-    );
-    const counts = {
-      all: Number(c.total),
-      mapped: Number(c.mapped),
-      unmapped: Number(c.total) - Number(c.mapped),
+    const count = (by: "mapping" | "status" | "target") => {
+      const { sql, a } = urlWhere(f, by);
+      return q(
+        `SELECT ${U[by]} AS k, count(*) AS n FROM items r WHERE ${R_ROUTES}${sql} GROUP BY k ORDER BY n DESC, k`,
+        adapter,
+        ...a,
+      ).map((r) => ({ key: String(r.k), n: Number(r.n) }));
     };
-    const show = f.show === "mapped" ? ` AND ${MAPPED}` : f.show === "unmapped" ? ` AND NOT ${MAPPED}` : "";
+    const mappings = count("mapping");
+    const n = (k: string) => mappings.find((m) => m.key === k)?.n ?? 0;
+    const counts = { all: n("mapped") + n("unmapped"), mapped: n("mapped"), unmapped: n("unmapped") };
+    const { sql, a } = urlWhere(f);
+    const total = Number(q(`SELECT count(*) AS n FROM items r WHERE ${R_ROUTES}${sql}`, adapter, ...a)[0].n);
+    const groupSql = f.group === "section" ? SECTION : f.group ? U[f.group] : null;
     const rows = q(
-      `SELECT json_extract(r.data, '$.url') AS url, json_extract(r.data, '$.http_status') AS status,
-         CASE json_type(r.data, '$.target') WHEN 'object' THEN (SELECT key FROM json_each(r.data, '$.target')) ELSE 'none' END AS target,
+      `SELECT ${U.url} AS url, json_extract(r.data, '$.http_status') AS status, ${U.target} AS target,
          (SELECT coalesce(json_extract(t.data, '$.title'), json_extract(t.data, '$.filename'), json_extract(t.data, '$.url'))
             FROM items t WHERE t.id = (SELECT value FROM json_each(r.data, '$.target'))) AS target_title
-       FROM items r WHERE ${R_ROUTES}${search}${show}
-       ORDER BY lower(coalesce(json_extract(r.data, '$.url'), '')), r.id LIMIT ${PAGE_SIZE} OFFSET ?`,
+         ${groupSql ? `, ${groupSql} AS grp` : ""}
+       FROM items r WHERE ${R_ROUTES}${sql}
+       ORDER BY ${groupSql ? "grp, " : ""}lower(coalesce(${U.url}, '')), r.id LIMIT ${PAGE_SIZE} OFFSET ?`,
       adapter,
-      ...sa,
+      ...a,
       (page - 1) * PAGE_SIZE,
     ).map((r) => ({
       url: String(r.url ?? ""),
       status: r.status == null ? null : Number(r.status),
       target: String(r.target),
       targetTitle: r.target_title == null ? null : String(r.target_title),
+      ...(groupSql ? { group: String(r.grp) } : {}),
     }));
-    const total = f.show ? counts[f.show] : counts.all;
-    return { ...pageOf(rows, total, page), counts };
+    return { ...pageOf(rows, total, page), counts, statuses: count("status"), targets: count("target") };
   });
 }
 
-/** Every adapter route, unpaged, for the URL structure views (lib/url-tree.ts). */
-export function urlRows(dir: string) {
+/** Every adapter route, unpaged, for the URL structure views (lib/url-tree.ts), under the same filters. */
+export function urlRows(dir: string, f: UrlFilter = {}) {
   const adapter = adapterOf(dir);
+  const { sql, a } = urlWhere(f);
   return withDb(dir, (q) =>
     q(
-      `SELECT json_extract(r.data, '$.url') AS url, json_extract(r.data, '$.http_status') AS status,
+      `SELECT ${U.url} AS url, json_extract(r.data, '$.http_status') AS status,
          json_type(r.data, '$.target') = 'object' AS mapped
-       FROM items r WHERE ${R_ROUTES} ORDER BY lower(coalesce(json_extract(r.data, '$.url'), '')), r.id`,
+       FROM items r WHERE ${R_ROUTES}${sql} ORDER BY lower(coalesce(${U.url}, '')), r.id`,
       adapter,
+      ...a,
     ).map((r) => ({
       url: String(r.url ?? ""),
       status: r.status == null ? null : Number(r.status),

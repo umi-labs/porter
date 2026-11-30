@@ -28,7 +28,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
     if (snap) host = destinationHost(readFileSync(join(snap.dir, "porter.toml"), "utf8"));
   } catch {} // unreadable porter.toml: the API refuses apply anyway
   return (
-    <ProjectFrame project={project} role={role} user={user} active="Overview">
+    <ProjectFrame project={project} role={role} user={user} active="Overview" version={snap?.version.number}>
       <PageTitle
         title={project.name}
         sub={

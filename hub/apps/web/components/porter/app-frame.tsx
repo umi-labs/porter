@@ -1,6 +1,7 @@
 import { getDb } from "@porter-hub/db";
 import { cookies } from "next/headers";
 import type { ReactNode } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -20,6 +21,8 @@ export async function AppFrame({
   role,
   tabs,
   narrow,
+  wide,
+  version,
   here,
   children,
 }: {
@@ -29,6 +32,10 @@ export async function AppFrame({
   role?: string;
   tabs?: Tab[];
   narrow?: boolean;
+  /** Use the full width (big tables). */
+  wide?: boolean;
+  /** The project version shown beside the breadcrumbs. */
+  version?: number;
   /** A hub-level page highlighted in the sidebar. */
   here?: "people";
   children: ReactNode;
@@ -67,13 +74,22 @@ export async function AppFrame({
                   className="mr-1 data-vertical:h-4 data-vertical:self-center"
                 />
                 <Crumbs crumbs={crumbs} lead={false} />
+                {version != null && (
+                  <Badge
+                    variant="outline"
+                    className="ml-1 font-mono tabular-nums"
+                    title="Latest project version"
+                  >
+                    v{version}
+                  </Badge>
+                )}
               </>
             )}
           </header>
           <div
             className={cn(
               "mx-auto flex w-full flex-col gap-5 px-4 pt-7 pb-16 text-sm sm:px-6",
-              narrow ? "max-w-[1000px]" : "max-w-[1200px]",
+              wide ? "max-w-none" : narrow ? "max-w-[1000px]" : "max-w-[1200px]",
             )}
           >
             {children}
@@ -109,16 +125,22 @@ export function ProjectFrame({
   role,
   user,
   active,
+  wide,
+  version,
   children,
 }: {
   project: { name: string; slug: string };
   role: Role;
   user: { id: string; name: string; email: string };
   active: string;
+  wide?: boolean;
+  version?: number;
   children: ReactNode;
 }) {
   return (
     <AppFrame
+      wide={wide}
+      version={version}
       user={user}
       crumbs={[{ label: "Projects", href: "/" }, { label: project.name }]}
       project={project}
