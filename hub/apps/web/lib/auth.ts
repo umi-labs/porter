@@ -421,18 +421,41 @@ export function createAuth(
           "/update-user": "user.name",
           "/change-password": "user.password",
           "/change-email": "user.email",
+          "/unlink-account": "account.unlink",
         }[ctx.path];
         if (!action || ctx.context.returned instanceof Error) return;
         if (action === "user.name" && ctx.body?.name === undefined) return;
         const id = ctx.context.session?.user.id;
         if (!id) return;
-        const detail = action === "user.email" ? { to: String(ctx.body?.newEmail ?? "").toLowerCase() } : {};
+        const detail =
+          action === "user.email"
+            ? { to: String(ctx.body?.newEmail ?? "").toLowerCase() }
+            : action === "account.unlink"
+              ? { accountId: String(ctx.body?.accountId ?? "") }
+              : {};
         await db
           .insert(auditLog)
           .values({ projectId: null, actorId: id, action, targetType: "user", targetId: id, detail });
       }),
     },
     databaseHooks: {
+      account: {
+        create: {
+          // A sign-in method added while signed in is a link (sign-ups and first sign-ins have no session).
+          after: async (acc, ctx) => {
+            const by = ctx?.context.session?.user.id;
+            if (!by || by !== acc.userId) return;
+            await db.insert(auditLog).values({
+              projectId: null,
+              actorId: by,
+              action: "account.link",
+              targetType: "user",
+              targetId: by,
+              detail: { provider: acc.providerId },
+            });
+          },
+        },
+      },
       user: {
         create: {
           // A magic link only ever creates a user who still has a pending project invitation.

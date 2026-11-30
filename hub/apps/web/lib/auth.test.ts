@@ -494,6 +494,32 @@ describe("account self-service", () => {
     expect(u.name).toBe("New Name");
     expect(await audits("user.name", u.id)).toBe(1);
   });
+  test("unlinking a sign-in method is audited; the last one can't be removed", async () => {
+    const email = `linker@${DOMAIN}`;
+    const token = await staffToken(email);
+    const u = await userByEmail(email);
+    const now = new Date();
+    await conn.db.insert(account).values({
+      id: `gh-${u.id}`,
+      accountId: `gh-${u.id}`,
+      providerId: "github",
+      userId: u.id,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await auth.api.unlinkAccount({
+      body: { accountId: `gh-${u.id}` },
+      headers: bearer(token),
+    });
+    expect(await audits("account.unlink", u.id)).toBe(1);
+    await expect(
+      auth.api.unlinkAccount({
+        body: { accountId: `g-${email}` },
+        headers: bearer(token),
+      }),
+    ).rejects.toBeDefined();
+    expect(await audits("account.unlink", u.id)).toBe(1);
+  });
   test("password change needs the current password", async () => {
     const email = `pw-change@${DOMAIN}`;
     const token = await staffToken(email);
