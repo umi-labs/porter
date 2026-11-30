@@ -1,5 +1,5 @@
 import { account, project, projectMember, session, user } from "@porter-hub/db";
-import { and, count, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, count, eq, isNull } from "drizzle-orm";
 import type { createAuth } from "./auth";
 import type { Db } from "./permissions";
 import { type Actor, audit, HttpError, staffActor } from "./projects";

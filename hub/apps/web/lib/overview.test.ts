@@ -17,16 +17,14 @@ beforeAll(async () => {
   db = conn.db;
   const now = new Date();
   for (const id of ["dev", "cli"]) {
-    await db
-      .insert(user)
-      .values({
-        id,
-        name: id.toUpperCase(),
-        email: `${id}@x.test`,
-        emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
-      });
+    await db.insert(user).values({
+      id,
+      name: id.toUpperCase(),
+      email: `${id}@x.test`,
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
   }
   const { organization } = await import("@porter-hub/db");
   await db.insert(organization).values({ id: "umi-org", name: "Umi", slug: "umi", createdAt: now });

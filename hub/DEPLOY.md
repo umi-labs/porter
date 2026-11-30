@@ -261,7 +261,16 @@ made from the name). You become its owner and land on its settings. Or from a po
 `porter hub link <slug> --url https://hub.example.com --create --name "Acme"`, which creates it and writes `[hub]`
 into porter.toml. Then `porter hub push`.
 
-Staff can then invite clients per project (Settings → Members). Clients sign in with a magic link.
+Staff then manage people under **Settings → People** (staff only): invite someone once to several projects (one
+email lists them all), resend an invitation, manage anyone's project access in one sheet, and reset a password,
+deactivate or delete an account. Deactivating signs them out everywhere (CLI tokens too) and blocks sign-in until
+reactivated; for staff it's the real off switch, because a deleted staff account comes back on their next Google
+sign-in. Project owners can still manage their own project under its Settings → Members. Clients sign in with a
+magic link.
+
+Everyone can change their name, email (confirmed from the new address; staff stay on `@STAFF_EMAIL_DOMAIN`) and
+password, and staff can link or unlink GitHub, Google or Foundry, under **Account**. The home page is an overview of
+the projects you're on: what needs attention, recent activity, then the project list.
 
 **Roles** (per project):
 
@@ -308,15 +317,15 @@ Porter account; the account is then linked.
 
 ## 8. SMTP
 
-The web sends three kinds of mail: an invitation email when someone is invited to a project, client magic
-links (valid for 5 minutes) and email verification for password sign-ups. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Any SMTP
+The web sends: invitation emails, client magic links (valid for 5 minutes), email verification for password
+sign-ups, new-email confirmations and password resets (only for accounts that have a password). Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Any SMTP
 provider works (Postmark, SES, Mailgun, Google Workspace SMTP relay). Port 587 uses STARTTLS, port 465 implicit TLS.
 
 To check it, invite a client to a project, then ask for a magic link with that email on the sign-in page. A failed
-send is logged by `web` as `magic link mail failed: …` (or `invitation mail failed: …`). With `SMTP_HOST` unset,
-invitations are still made but not emailed. For Resend: host `smtp.resend.com`, user `resend`, the API key as the
-password, and `SMTP_FROM` on a domain verified in Resend. The page doesn't say, on purpose, so it can't reveal which
-emails are invited.
+send is logged by `web` as `magic link mail failed: …` (or `invitation mail failed: …`,
+`password reset mail failed: …`). The sign-in page doesn't say, on purpose, so it can't reveal which emails are
+invited. With `SMTP_HOST` unset, invitations are still made but not emailed. For Resend: host `smtp.resend.com`,
+user `resend`, the API key as the password, and `SMTP_FROM` on a domain verified in Resend.
 
 ## 9. Backups and restore
 

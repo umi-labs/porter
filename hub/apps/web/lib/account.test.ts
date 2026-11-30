@@ -62,16 +62,14 @@ test("github is linkable for a staff email", async () => {
 
 test("nothing is linkable for a client email", async () => {
   const now = new Date();
-  await conn.db
-    .insert(user)
-    .values({
-      id: "c",
-      name: "C",
-      email: "c@client.test",
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
+  await conn.db.insert(user).values({
+    id: "c",
+    name: "C",
+    email: "c@client.test",
+    emailVerified: true,
+    createdAt: now,
+    updatedAt: now,
+  });
   const env = {
     GITHUB_CLIENT_ID: "gh",
     GITHUB_CLIENT_SECRET: "s",
