@@ -14,3 +14,6 @@ export function smtpMailer(): SendMail {
     await transport.sendMail({ from: env.SMTP_FROM, ...m });
   };
 }
+
+/** The configured mailer, or null when SMTP isn't set up (dev, tests): callers then skip mail. */
+export const envMailer = (): SendMail | null => (process.env.SMTP_HOST ? smtpMailer() : null);

@@ -11,7 +11,7 @@ import {
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ensureStaffOrg, staffOrgSlug } from "./auth";
-import { type SendMail, smtpMailer } from "./mail";
+import { envMailer, type Mail, type SendMail } from "./mail";
 import { type Action, type Db, type Role, roleCan } from "./permissions";
 
 export class HttpError extends Error {
@@ -298,7 +298,7 @@ export async function createInvitation(
   slug: string,
   input: z.infer<typeof schemas.invite>,
   // No SMTP configured (dev, tests): the invitation is still made, just not mailed.
-  send: SendMail | null = process.env.SMTP_HOST ? smtpMailer() : null,
+  send: SendMail | null = envMailer(),
 ) {
   const { project: p } = await access(db, actor, slug, "manage_members");
   const inv = await db.transaction(async (tx) => {
@@ -327,19 +327,82 @@ export async function createInvitation(
     return { id: inv.id, email: inv.email, role: inv.role, expiresAt: inv.expiresAt };
   });
   // After commit, not awaited: a mail outage must not fail (or slow) the invite itself.
-  send?.({
-    to: inv.email,
-    subject: `You've been invited to ${p.name} on Porter`,
+  mailInvite(send, inviteMail(inv.email, [{ project: p.name, role: inv.role }], inv.expiresAt));
+  return inv;
+}
+
+/** The invitation email for one or more projects. */
+export function inviteMail(to: string, items: { project: string; role: Role }[], expiresAt: Date): Mail {
+  const one = items.length === 1;
+  return {
+    to,
+    subject: one
+      ? `You've been invited to ${items[0].project} on Porter`
+      : `You've been invited to ${items.length} projects on Porter`,
     text: [
-      `You've been invited to ${p.name} on Porter as ${inv.role}.`,
+      one
+        ? `You've been invited to ${items[0].project} on Porter as ${items[0].role}.`
+        : "You've been invited to these projects on Porter:",
+      ...(one ? [] : items.map((i) => `- ${i.project} (${i.role})`)),
       "",
       `Sign in with this email address at ${process.env.BETTER_AUTH_URL ?? ""}/sign-in`,
       "and we'll send you a sign-in link.",
       "",
-      `The invitation expires on ${inv.expiresAt.toUTCString()}.`,
+      `The invitation expires on ${expiresAt.toUTCString()}.`,
     ].join("\n"),
-  }).catch((e) => console.error("invitation mail failed:", e));
-  return inv;
+  };
+}
+
+/** Sends after commit, not awaited: a mail outage must not fail (or slow) the change itself. */
+export function mailInvite(send: SendMail | null, m: Mail) {
+  send?.(m).catch((e) => console.error("invitation mail failed:", e));
+}
+
+/**
+ * Re-sends an email's open invitations: for one project (`slug`, needs manage_members there) or, for a staff
+ * actor, every project. Per project the newest unaccepted row gets a fresh expiry and older ones are dropped,
+ * so a resend never brings back duplicates. One mail; 404 when there is nothing to resend.
+ */
+export async function resendInvitations(
+  db: Db,
+  actor: Actor,
+  rawEmail: string,
+  slug: string | null,
+  send: SendMail | null = envMailer(),
+) {
+  const email = parse(schemas.invite, { email: rawEmail }).email;
+  let only: string | null = null;
+  if (slug) only = (await access(db, actor, slug, "manage_members")).project.id;
+  else if (!actor.staff) throw new HttpError(403, "Staff only");
+  const expiresAt = new Date(Date.now() + INVITE_DAYS * 86_400_000);
+  const items = await db.transaction(async (tx) => {
+    const rows = await tx
+      .select({ inv: projectInvitation, name: project.name })
+      .from(projectInvitation)
+      .innerJoin(project, eq(project.id, projectInvitation.projectId))
+      .where(
+        and(
+          eq(projectInvitation.email, email),
+          isNull(projectInvitation.acceptedAt),
+          isNull(project.archivedAt),
+          only ? eq(projectInvitation.projectId, only) : undefined,
+        ),
+      )
+      .orderBy(desc(projectInvitation.createdAt));
+    const newest = new Map<string, (typeof rows)[number]>();
+    for (const r of rows) if (!newest.has(r.inv.projectId)) newest.set(r.inv.projectId, r);
+    const keep = new Set([...newest.values()].map((r) => r.inv.id));
+    const drop = rows.filter((r) => !keep.has(r.inv.id)).map((r) => r.inv.id);
+    if (drop.length) await tx.delete(projectInvitation).where(inArray(projectInvitation.id, drop));
+    for (const r of newest.values()) {
+      await tx.update(projectInvitation).set({ expiresAt }).where(eq(projectInvitation.id, r.inv.id));
+      await audit(tx, actor, r.inv.projectId, "invitation.resend", r.inv.id, { email });
+    }
+    return [...newest.values()].map((r) => ({ project: r.name, role: r.inv.role }));
+  });
+  if (items.length === 0) throw new HttpError(404, "No invitation to resend");
+  mailInvite(send, inviteMail(email, items, expiresAt));
+  return { projects: items.length };
 }
 
 export async function revokeInvitation(db: Db, actor: Actor, slug: string, id: string) {
