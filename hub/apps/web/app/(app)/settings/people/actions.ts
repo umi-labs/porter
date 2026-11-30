@@ -28,6 +28,8 @@ export async function invite(_prev: InviteState, f: FormData): Promise<InviteSta
       r.added.length && `added to ${r.added.length}`,
       r.skipped.length && `${r.skipped.length} already had access or an invitation`,
     ].filter(Boolean);
+    if (r.errors.length)
+      return { error: `Not done for ${r.errors.join("; ")}${parts.length ? ` (${parts.join(", ")})` : ""}` };
     return { ok: `Done: ${parts.join(", ")}.` };
   } catch (e) {
     if (e instanceof svc.HttpError) return { error: e.message };

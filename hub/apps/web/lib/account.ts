@@ -17,7 +17,7 @@ export type SignInWay = {
   label: string;
   linkedAt: Date | null;
   linkable: boolean;
-  /** The linked account row (for unlinking); null when not linked. */
+  /** The linked account *row* id, which Better Auth's unlinkAccount({ accountId }) expects; null when not linked. */
   accountId: string | null;
 };
 
@@ -32,7 +32,7 @@ export async function signInWays(
   env: Record<string, string | undefined> = process.env,
 ): Promise<SignInWay[]> {
   const rows = await db
-    .select({ id: account.providerId, linkedAt: account.createdAt, accountId: account.accountId })
+    .select({ id: account.providerId, linkedAt: account.createdAt, accountId: account.id })
     .from(account)
     .where(eq(account.userId, userId))
     .orderBy(account.createdAt);

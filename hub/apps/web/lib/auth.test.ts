@@ -500,21 +500,25 @@ describe("account self-service", () => {
     const u = await userByEmail(email);
     const now = new Date();
     await conn.db.insert(account).values({
-      id: `gh-${u.id}`,
-      accountId: `gh-${u.id}`,
+      id: `gh-row-${u.id}`,
+      accountId: "github-subject-123",
       providerId: "github",
       userId: u.id,
       createdAt: now,
       updatedAt: now,
     });
+    const [googleRow] = await conn.db
+      .select({ id: account.id })
+      .from(account)
+      .where(and(eq(account.userId, u.id), eq(account.providerId, "google")));
     await auth.api.unlinkAccount({
-      body: { accountId: `gh-${u.id}` },
+      body: { accountId: `gh-row-${u.id}` },
       headers: bearer(token),
     });
     expect(await audits("account.unlink", u.id)).toBe(1);
     await expect(
       auth.api.unlinkAccount({
-        body: { accountId: `g-${email}` },
+        body: { accountId: googleRow.id },
         headers: bearer(token),
       }),
     ).rejects.toBeDefined();

@@ -78,3 +78,8 @@ test("nothing is linkable for a client email", async () => {
   };
   expect((await signInWays(conn.db, "c", env)).some((w) => w.linkable)).toBe(false);
 });
+
+test("each linked way carries its account row id (what unlinking needs), not the provider's id", async () => {
+  const ways = await signInWays(conn.db, "u", { GOOGLE_CLIENT_ID: "g" });
+  expect(ways.find((w) => w.id === "google")?.accountId).toBe("a2");
+});

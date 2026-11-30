@@ -131,7 +131,12 @@ export async function invitePerson(
   const staff = await staffActor(db, actor);
   const email = parse(schemas.invite, { email: rawEmail }).email;
   const [existing] = await db.select({ id: user.id }).from(user).where(eq(user.email, email)).limit(1);
-  const out = { invited: [] as string[], added: [] as string[], skipped: [] as string[] };
+  const out = {
+    invited: [] as string[],
+    added: [] as string[],
+    skipped: [] as string[],
+    errors: [] as string[],
+  };
   const mailed: { project: string; role: Role }[] = [];
   let expiresAt: Date | null = null;
   for (const { slug, role } of items) {
@@ -147,8 +152,11 @@ export async function invitePerson(
         out.invited.push(slug);
       }
     } catch (e) {
-      if (!(e instanceof HttpError && e.status === 409)) throw e;
-      out.skipped.push(slug);
+      if (!(e instanceof HttpError)) throw e;
+      // 409: already a member or already invited. Anything else (e.g. the project went away) is reported, and the
+      // rest of the batch still goes ahead, so nothing made here is left un-mailed.
+      if (e.status === 409) out.skipped.push(slug);
+      else out.errors.push(`${slug}: ${e.message}`);
     }
   }
   if (expiresAt) mailInvite(send, inviteMail(email, mailed, expiresAt));

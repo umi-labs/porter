@@ -85,11 +85,16 @@ afterAll(async () => {
 
 describe("deactivate", () => {
   test("deactivated user loses sessions and cannot get a new one", async () => {
-    expect(await magicSignIn("cli@x.test")).toBeTruthy();
+    const token = (await magicSignIn("cli@x.test")) as string;
+    expect(token).toBeTruthy();
+    const bearer = new Headers({ authorization: `Bearer ${token}` });
+    expect(await auth.api.getSession({ headers: bearer })).toBeTruthy();
     const id = await idOf("cli@x.test");
     expect(await sessionsOf(id)).toBe(1);
     await deactivateUser(db, STAFF, id);
     expect(await sessionsOf(id)).toBe(0);
+    // A CLI holding that bearer token is cut off at once.
+    expect(await auth.api.getSession({ headers: bearer })).toBeNull();
     expect(await magicSignIn("cli@x.test")).toBeNull();
     expect(await sessionsOf(id)).toBe(0);
   });

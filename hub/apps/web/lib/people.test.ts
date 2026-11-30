@@ -180,6 +180,22 @@ describe("people", () => {
     expect(again.skipped).toEqual(["acme", "kirker"]);
     expect(sent).toHaveLength(1);
   });
+  test("a project that fails mid-batch doesn't stop the rest, and what was made is still mailed", async () => {
+    const { sent, send } = capture();
+    const r = await invitePerson(
+      db,
+      { id: "staff" },
+      "partial@x.test",
+      [
+        { slug: "acme", role: "client" },
+        { slug: "gone", role: "client" },
+      ],
+      send,
+    );
+    expect(r.invited).toEqual(["acme"]);
+    expect(r.errors).toEqual([expect.stringContaining("gone")]);
+    expect(sent).toHaveLength(1);
+  });
   test("invite of an existing account adds memberships, no invite mail", async () => {
     const { sent, send } = capture();
     const r = await invitePerson(
