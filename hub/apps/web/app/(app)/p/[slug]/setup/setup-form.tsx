@@ -167,86 +167,90 @@ export function SetupForm({
         )}
         {on("url") && (
           <WaySection title={labelOf("url")}>
-            <Field>
-              <FieldLabel htmlFor="setup-url">Site or REST API URL</FieldLabel>
-              <Input
-                id="setup-url"
-                name="url"
-                type="url"
-                required
-                value={restUrl}
-                onChange={(e) => setRestUrl(e.target.value)}
-                placeholder="https://example.com"
-              />
-              <FieldDescription>The site’s address, or any /wp-json/ URL on it.</FieldDescription>
-            </Field>
-            <FieldSet>
-              <FieldLegend variant="label">WordPress login (optional)</FieldLegend>
-              <FieldDescription>
-                Without one, porter sees published content only: no drafts, menus, settings or user details.
-                Use an application password (Users → Profile → Application Passwords), not the account
-                password. Kept encrypted as run secrets.
-              </FieldDescription>
-              <div className="flex flex-wrap gap-3">
-                <Field className="flex-[1_1_200px]">
-                  <FieldLabel htmlFor="setup-wpuser">Username</FieldLabel>
-                  <Input
-                    id="setup-wpuser"
-                    name="wpUser"
-                    autoComplete="off"
-                    placeholder={hasWpLogin ? "Saved. Type a new one to replace it" : ""}
-                  />
-                </Field>
-                <Field className="flex-[1_1_200px]">
-                  <FieldLabel htmlFor="setup-wppass">Application password</FieldLabel>
-                  <Input
-                    id="setup-wppass"
-                    name="wpPassword"
-                    type="password"
-                    autoComplete="off"
-                    placeholder={hasWpLogin ? "Saved. Type a new one to replace it" : ""}
-                  />
-                </Field>
-              </div>
-            </FieldSet>
+            <>
+              <Field>
+                <FieldLabel htmlFor="setup-url">Site or REST API URL</FieldLabel>
+                <Input
+                  id="setup-url"
+                  name="url"
+                  type="url"
+                  required
+                  value={restUrl}
+                  onChange={(e) => setRestUrl(e.target.value)}
+                  placeholder="https://example.com"
+                />
+                <FieldDescription>The site’s address, or any /wp-json/ URL on it.</FieldDescription>
+              </Field>
+              <FieldSet>
+                <FieldLegend variant="label">WordPress login (optional)</FieldLegend>
+                <FieldDescription>
+                  Without one, porter sees published content only: no drafts, menus, settings or user details.
+                  Use an application password (Users → Profile → Application Passwords), not the account
+                  password. Kept encrypted as run secrets.
+                </FieldDescription>
+                <div className="flex flex-wrap gap-3">
+                  <Field className="flex-[1_1_200px]">
+                    <FieldLabel htmlFor="setup-wpuser">Username</FieldLabel>
+                    <Input
+                      id="setup-wpuser"
+                      name="wpUser"
+                      autoComplete="off"
+                      placeholder={hasWpLogin ? "Saved. Type a new one to replace it" : ""}
+                    />
+                  </Field>
+                  <Field className="flex-[1_1_200px]">
+                    <FieldLabel htmlFor="setup-wppass">Application password</FieldLabel>
+                    <Input
+                      id="setup-wppass"
+                      name="wpPassword"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={hasWpLogin ? "Saved. Type a new one to replace it" : ""}
+                    />
+                  </Field>
+                </div>
+              </FieldSet>
+            </>
           </WaySection>
         )}
         {on("sanity-api") && (
           <WaySection title={labelOf("sanity-api")}>
-            <div className="flex flex-wrap gap-3">
-              <Field className="flex-[1_1_180px]">
-                <FieldLabel htmlFor="setup-pid">Project id</FieldLabel>
+            <>
+              <div className="flex flex-wrap gap-3">
+                <Field className="flex-[1_1_180px]">
+                  <FieldLabel htmlFor="setup-pid">Project id</FieldLabel>
+                  <Input
+                    id="setup-pid"
+                    name="projectId"
+                    required
+                    defaultValue={current?.projectId}
+                    className="font-mono"
+                  />
+                </Field>
+                <Field className="flex-[1_1_180px]">
+                  <FieldLabel htmlFor="setup-ds">Dataset</FieldLabel>
+                  <Input
+                    id="setup-ds"
+                    name="dataset"
+                    required
+                    defaultValue={current?.dataset ?? "production"}
+                    className="font-mono"
+                  />
+                </Field>
+              </div>
+              <Field>
+                <FieldLabel htmlFor="setup-token">Read token</FieldLabel>
                 <Input
-                  id="setup-pid"
-                  name="projectId"
-                  required
-                  defaultValue={current?.projectId}
-                  className="font-mono"
+                  id="setup-token"
+                  name="sanityToken"
+                  type="password"
+                  autoComplete="off"
+                  required={!hasSanityToken}
+                  placeholder={hasSanityToken ? "Saved. Type a new one to replace it" : ""}
                 />
+                <FieldDescription>Kept encrypted as a run secret, never in porter.toml.</FieldDescription>
               </Field>
-              <Field className="flex-[1_1_180px]">
-                <FieldLabel htmlFor="setup-ds">Dataset</FieldLabel>
-                <Input
-                  id="setup-ds"
-                  name="dataset"
-                  required
-                  defaultValue={current?.dataset ?? "production"}
-                  className="font-mono"
-                />
-              </Field>
-            </div>
-            <Field>
-              <FieldLabel htmlFor="setup-token">Read token</FieldLabel>
-              <Input
-                id="setup-token"
-                name="sanityToken"
-                type="password"
-                autoComplete="off"
-                required={!hasSanityToken}
-                placeholder={hasSanityToken ? "Saved. Type a new one to replace it" : ""}
-              />
-              <FieldDescription>Kept encrypted as a run secret, never in porter.toml.</FieldDescription>
-            </Field>
+            </>
           </WaySection>
         )}
         {on("site") && (
