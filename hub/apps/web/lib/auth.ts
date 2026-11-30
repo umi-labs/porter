@@ -294,6 +294,26 @@ export function createAuth(
     },
   } satisfies BetterAuthPlugin;
 
+  // Staff stay staff: their email can only move to another staff-domain address. A plugin hook (like the one
+  // above) so the session lookup sees bearer tokens too.
+  const staffEmailStaysStaff = {
+    id: "porter-staff-email-stays-staff",
+    hooks: {
+      before: [
+        {
+          matcher: (ctx) => ctx.path === "/change-email",
+          handler: createAuthMiddleware(async (ctx) => {
+            const s = await auth.api.getSession({ headers: ctx.headers ?? new Headers() });
+            const to = String(ctx.body?.newEmail ?? "");
+            if (s && isStaffEmail(s.user.email, domain) && !isStaffEmail(to, domain)) {
+              throw new APIError("FORBIDDEN", { message: `Staff email must stay on @${domain}` });
+            }
+          }),
+        },
+      ],
+    },
+  } satisfies BetterAuthPlugin;
+
   const auth = betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
@@ -315,12 +335,21 @@ export function createAuth(
     emailVerification: {
       sendOnSignUp: true,
       sendVerificationEmail: async ({ user: u, url }) => {
+        // An email change mails the *new* address through here too; the stored email is still the old one.
+        const [stored] = await db.select({ email: user.email }).from(user).where(eq(user.id, u.id));
+        const change = !!stored && stored.email.toLowerCase() !== u.email.toLowerCase();
         await sendMail({
           to: u.email,
-          subject: "Verify your Porter email",
-          text: `Verify your email: ${url}`,
+          subject: change ? "Confirm your new Porter email" : "Verify your Porter email",
+          text: change
+            ? `Confirm this is your new Porter email: ${url}\n\nYour email changes once you open the link.`
+            : `Verify your email: ${url}`,
         });
       },
+    },
+    user: {
+      // Verified users confirm from the new address (the mail above); nothing changes until they open it.
+      changeEmail: { enabled: true },
     },
     socialProviders: {
       ...(google.clientId
@@ -386,6 +415,22 @@ export function createAuth(
           : [];
         if (!inv) throw new APIError("FORBIDDEN", { message: "Sign-up is by staff invitation only" });
       }),
+      // Account changes people make themselves go in the audit log (no project).
+      after: createAuthMiddleware(async (ctx) => {
+        const action = {
+          "/update-user": "user.name",
+          "/change-password": "user.password",
+          "/change-email": "user.email",
+        }[ctx.path];
+        if (!action || ctx.context.returned instanceof Error) return;
+        if (action === "user.name" && ctx.body?.name === undefined) return;
+        const id = ctx.context.session?.user.id;
+        if (!id) return;
+        const detail = action === "user.email" ? { to: String(ctx.body?.newEmail ?? "").toLowerCase() } : {};
+        await db
+          .insert(auditLog)
+          .values({ projectId: null, actorId: id, action, targetType: "user", targetId: id, detail });
+      }),
     },
     databaseHooks: {
       user: {
@@ -447,6 +492,7 @@ export function createAuth(
       // stay inert: nobody has user.role "admin"; staff manage accounts through lib/accounts.ts.
       admin(),
       staffDeviceApproval,
+      staffEmailStaysStaff,
       ...(foundryOn
         ? [
             genericOAuth({

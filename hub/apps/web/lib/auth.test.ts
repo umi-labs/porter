@@ -1,4 +1,5 @@
 import {
+  account,
   auditLog,
   connect,
   invitation,
@@ -455,5 +456,69 @@ describe("github", () => {
     ])
       await expect(githubStaffUser("t", "umi.test", gh(emails))).rejects.toThrow(/verified Umi email/);
     expect(await githubStaffUser("t", "umi.test", gh([], null))).toBeNull();
+  });
+});
+
+describe("account self-service", () => {
+  const audits = async (action: string, userId: string) =>
+    (
+      await conn.db
+        .select()
+        .from(auditLog)
+        .where(and(eq(auditLog.action, action), eq(auditLog.actorId, userId)))
+    ).length;
+  const staffToken = async (email: string) => ((await googleSignIn(email)) as { token: string }).token;
+
+  test("staff cannot change email off the staff domain", async () => {
+    const token = await staffToken(`mover@${DOMAIN}`);
+    await expect(
+      auth.api.changeEmail({ body: { newEmail: "mover@gmail.com" }, headers: bearer(token) }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    await expect(
+      auth.api.changeEmail({ body: { newEmail: `moved@${DOMAIN}` }, headers: bearer(token) }),
+    ).resolves.toMatchObject({ status: true });
+  });
+  test("client email change mails the new address with the confirm subject", async () => {
+    const token = await clientSession("changer@x.test");
+    sent.length = 0;
+    await auth.api.changeEmail({ body: { newEmail: "changed@x.test" }, headers: bearer(token) });
+    await vi.waitFor(() => expect(sent.some((m) => m.to === "changed@x.test")).toBe(true));
+    expect(sent.find((m) => m.to === "changed@x.test")?.subject).toBe("Confirm your new Porter email");
+    const u = await userByEmail("changer@x.test");
+    expect(await audits("user.email", u.id)).toBe(1);
+  });
+  test("name change is audited", async () => {
+    const token = await clientSession("namer@x.test");
+    await auth.api.updateUser({ body: { name: "New Name" }, headers: bearer(token) });
+    const u = await userByEmail("namer@x.test");
+    expect(u.name).toBe("New Name");
+    expect(await audits("user.name", u.id)).toBe(1);
+  });
+  test("password change needs the current password", async () => {
+    const email = `pw-change@${DOMAIN}`;
+    const token = await staffToken(email);
+    const u = await userByEmail(email);
+    const now = new Date();
+    await conn.db.insert(account).values({
+      id: `cred-${u.id}`,
+      accountId: u.id,
+      providerId: "credential",
+      userId: u.id,
+      password: await (await auth.$context).password.hash("old-password-123"),
+      createdAt: now,
+      updatedAt: now,
+    });
+    await expect(
+      auth.api.changePassword({
+        body: { currentPassword: "wrong-password-1", newPassword: "new-password-456" },
+        headers: bearer(token),
+      }),
+    ).rejects.toBeDefined();
+    expect(await audits("user.password", u.id)).toBe(0);
+    await auth.api.changePassword({
+      body: { currentPassword: "old-password-123", newPassword: "new-password-456" },
+      headers: bearer(token),
+    });
+    expect(await audits("user.password", u.id)).toBe(1);
   });
 });
