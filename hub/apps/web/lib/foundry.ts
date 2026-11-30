@@ -195,3 +195,24 @@ const runOf = (slug: string, r: Awaited<ReturnType<typeof listRuns>>[number]) =>
   finished_at: r.finished_at,
   url: `${projectUrl(slug)}/runs/${r.id}`,
 });
+
+/**
+ * Links a project made in Porter to its Foundry site by hand (`<org>/<project>`, as in Foundry's URL), or clears
+ * the link with null. Foundry's own link then finds this project instead of creating a second one. Staff only.
+ */
+export async function setFoundryRef(db: Db, actor: Actor, slug: string, raw: string | null) {
+  const staff = await svc.staffActor(db, actor);
+  const { project: p } = await access(db, staff, slug, "manage_members");
+  const ref = raw?.trim().toLowerCase() || null;
+  if (ref && !REF.test(ref))
+    throw new HttpError(400, "Use the Foundry site's <org>/<project>, e.g. kirker/website");
+  if (ref) {
+    const other = await byRef(db, ref);
+    if (other && other.id !== p.id) throw new HttpError(409, `Already linked to the ${other.name} project`);
+  }
+  await db.transaction(async (tx) => {
+    await tx.update(project).set({ foundryRef: ref }).where(eq(project.id, p.id));
+    await svc.audit(tx, staff, p.id, "project.foundry", p.id, { from: p.foundryRef, to: ref });
+  });
+  return { slug: p.slug, foundryRef: ref };
+}

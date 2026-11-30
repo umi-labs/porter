@@ -10,12 +10,13 @@ import { Separator } from "@/components/ui/separator";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { fmtDate } from "@/lib/format";
 import { roleCan } from "@/lib/permissions";
-import { access, HttpError, listInvitations, listMembers } from "@/lib/projects";
+import { access, HttpError, isStaff, listInvitations, listMembers } from "@/lib/projects";
 import { listSecrets } from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
 import { listShares } from "@/lib/shares";
 import { DataTable, Section } from "@/lib/view-parts";
 import { deleteSecret, invite, removeMember, resend, revoke, revokeShare, setRole } from "./actions";
+import { FoundryForm } from "./foundry-form";
 import { SecretForm } from "./secret-form";
 import { ShareForm } from "./share-form";
 
@@ -33,6 +34,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
   let canShare: boolean;
   let canMembers: boolean;
   let canSecrets: boolean;
+  const staff = await isStaff(db, user);
   let ctx: Awaited<ReturnType<typeof access>>;
   try {
     ctx = await access(db, user, slug, "view");
@@ -40,7 +42,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
     canShare = roleCan(role, "share");
     canMembers = roleCan(role, "manage_members");
     canSecrets = roleCan(role, "manage_secrets");
-    if (!canShare && !canMembers && !canSecrets) notFound();
+    if (!canShare && !canMembers && !canSecrets && !staff) notFound();
     if (canSecrets) secrets = await listSecrets(db, user, slug);
     if (canMembers)
       [members, invitations] = await Promise.all([
@@ -55,6 +57,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
   const now = new Date();
   const sections: [string, string, boolean][] = [
     ["members", "Members and roles", canMembers],
+    ["foundry", "Foundry site", staff],
     ["shares", "Share links", true],
     ["secrets", "Run secrets", true],
     ["retention", "Retention", true],
@@ -149,6 +152,15 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
                   Invite
                 </Button>
               </form>
+            </Section>
+          )}
+          {staff && (
+            <Section
+              id="foundry"
+              title="Foundry site"
+              aside="The Foundry site this project belongs to, as <org>/<project> from its Foundry URL. It sets the project's organisation, and Foundry's own link then uses this project instead of making a new one."
+            >
+              <FoundryForm slug={slug} current={ctx.project.foundryRef} />
             </Section>
           )}
           <Section

@@ -19,8 +19,8 @@ import { freshDb } from "@porter-hub/db/test-helper";
 import { decryptSecret } from "@porter-hub/porter/secrets";
 import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { foundryStatus, linkFoundry } from "./foundry";
-import { HttpError } from "./projects";
+import { foundryStatus, linkFoundry, setFoundryRef } from "./foundry";
+import { createProject, HttpError } from "./projects";
 import { versionDir } from "./snapshot-reader";
 
 process.env.HUB_SECRET_KEY = randomBytes(32).toString("base64");
@@ -156,5 +156,26 @@ describe("status for Foundry's panel", () => {
       last_run: null,
     });
     expect(await status(foundryStatus(conn.db, { id: "outsider" }, "turquoise/main-site"))).toBe(404);
+  });
+});
+
+describe("linking a hand-made project to a Foundry site", () => {
+  const dev = { id: "dev" };
+  test("staff set the ref; Foundry's link then finds that project instead of making another", async () => {
+    await createProject(conn.db, dev, { name: "Hand made", slug: "hand-made" });
+    await setFoundryRef(conn.db, dev, "hand-made", " Acolyte/Website ");
+    const r = await linkFoundry(conn.db, bot, { ref: "acolyte/website", name: "Acolyte" });
+    expect(r).toMatchObject({ slug: "hand-made", created: false });
+  });
+  test("a bad ref is 400; a ref another project has is 409; non-staff get 403/404", async () => {
+    expect(await status(setFoundryRef(conn.db, dev, "hand-made", "not a ref"))).toBe(400);
+    await createProject(conn.db, dev, { name: "Second", slug: "second" });
+    expect(await status(setFoundryRef(conn.db, dev, "second", "acolyte/website"))).toBe(409);
+    expect([403, 404]).toContain(await status(setFoundryRef(conn.db, { id: "outsider" }, "second", "x/y")));
+  });
+  test("clearing the ref unlinks it", async () => {
+    await setFoundryRef(conn.db, dev, "hand-made", null);
+    const [p] = await conn.db.select().from(project).where(eq(project.slug, "hand-made"));
+    expect(p.foundryRef).toBeNull();
   });
 });
