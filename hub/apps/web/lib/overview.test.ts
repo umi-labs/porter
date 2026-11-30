@@ -112,3 +112,14 @@ describe("recent activity", () => {
     expect(await recentActivity(db, { id: "dev" }, 2)).toHaveLength(2);
   });
 });
+
+describe("one organisation", () => {
+  test("activity and attention can be limited to some projects", async () => {
+    const feed = await recentActivity(db, { id: "dev" }, 15, ["b"]);
+    expect(feed.map((e) => e.slug)).toEqual(["b"]);
+    const a = await attention(db, { id: "dev" }, ["a"]);
+    expect(a.runs.every((r) => r.slug === "a")).toBe(true);
+    expect(a.projects.map((p) => p.slug)).toEqual(["a"]);
+    expect((await attention(db, { id: "dev" }, ["b"])).projects).toEqual([]);
+  });
+});

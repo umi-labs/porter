@@ -44,7 +44,9 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
+import type { Org } from "@/lib/orgs";
 import { initials, LogoMark, type Tab } from "./frame";
+import { OrgSwitcher } from "./org-switcher";
 import { TwoFactorReminder } from "./two-factor-reminder";
 
 const ICONS: Record<string, typeof FolderIcon> = {
@@ -68,6 +70,8 @@ export function AppSidebar({
   role,
   here,
   remindTwoFactor,
+  orgs = [],
+  org = null,
 }: {
   projects: { name: string; slug: string }[];
   staff: boolean;
@@ -77,6 +81,8 @@ export function AppSidebar({
   role?: string;
   here?: "people";
   remindTwoFactor?: boolean;
+  orgs?: Org[];
+  org?: Org | null;
 }) {
   return (
     <Sidebar collapsible="icon">
@@ -94,6 +100,7 @@ export function AppSidebar({
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
+        {orgs.length > 1 && <OrgSwitcher orgs={orgs} current={org} />}
       </SidebarHeader>
       <SidebarContent>
         {current && tabs.length > 0 && (
