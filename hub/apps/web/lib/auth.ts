@@ -20,9 +20,10 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { bearer, deviceAuthorization, genericOAuth, magicLink, organization } from "better-auth/plugins";
 import type { BetterAuthPlugin } from "better-auth/types";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { createTransport } from "nodemailer";
+import { type Mail, smtpMailer } from "./mail";
 
-export type Mail = { to: string; subject: string; text: string };
+export type { Mail };
+
 type Db = ReturnType<typeof connect>["db"];
 type GoogleOverrides = { clientId?: string; clientSecret?: string; verifyIdToken?: () => Promise<boolean> };
 
@@ -38,18 +39,6 @@ export function isStaffEmail(email: string, domain: string) {
     at === email.lastIndexOf("@") &&
     email.slice(at + 1).toLowerCase() === domain.toLowerCase()
   );
-}
-
-function smtpMailer() {
-  const env = process.env;
-  const transport = createTransport({
-    host: env.SMTP_HOST,
-    port: Number(env.SMTP_PORT ?? 587),
-    auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD } : undefined,
-  });
-  return async (m: Mail) => {
-    await transport.sendMail({ from: env.SMTP_FROM, ...m });
-  };
 }
 
 const lower = (
