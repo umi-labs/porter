@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { shouldRemindTwoFactor } from "@/lib/accounts";
 import { type Role, roleCan } from "@/lib/permissions";
 import { isStaff, listProjects } from "@/lib/projects";
 import { cn } from "@/lib/utils";
@@ -31,10 +32,11 @@ export async function AppFrame({
   here?: "people";
   children: ReactNode;
 }) {
-  const [projects, staff, jar] = await Promise.all([
+  const [projects, staff, jar, remindTwoFactor] = await Promise.all([
     listProjects(getDb(), user),
     isStaff(getDb(), user),
     cookies(),
+    shouldRemindTwoFactor(getDb(), user.id),
   ]);
   return (
     <TooltipProvider delay={500}>
@@ -44,6 +46,7 @@ export async function AppFrame({
           staff={staff}
           current={project}
           here={here}
+          remindTwoFactor={remindTwoFactor}
           tabs={tabs}
           who={user.name || user.email}
           role={role}

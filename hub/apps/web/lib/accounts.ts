@@ -92,3 +92,13 @@ export async function sendPasswordReset(
   await auth.api.requestPasswordReset({ body: { email: u.email, redirectTo: "/reset-password" } });
   await audit(db, staff, null, "user.password_reset", u.id, { email: u.email });
 }
+
+export async function twoFactorEnabled(db: Db, userId: string) {
+  const [u] = await db.select({ on: user.twoFactorEnabled }).from(user).where(eq(user.id, userId));
+  return u?.on === true;
+}
+
+/** Password accounts without two-factor get the sidebar reminder (the only accounts it applies to). */
+export async function shouldRemindTwoFactor(db: Db, userId: string) {
+  return (await hasPassword(db, userId)) && !(await twoFactorEnabled(db, userId));
+}

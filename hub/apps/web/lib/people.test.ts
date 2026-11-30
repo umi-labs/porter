@@ -219,6 +219,12 @@ describe("people", () => {
     expect(p).toMatchObject({ kind: "user", banned: true });
     await db.update(user).set({ banned: false }).where(eq(user.id, "outsider"));
   });
+  test("two-factor is flagged", async () => {
+    await db.update(user).set({ twoFactorEnabled: true }).where(eq(user.id, "owner"));
+    const p = (await listPeople(db, { id: "staff" })).find((x) => x.email === "owner@x.test");
+    expect(p).toMatchObject({ kind: "user", twoFactor: true });
+    await db.update(user).set({ twoFactorEnabled: false }).where(eq(user.id, "owner"));
+  });
   test("non-staff is refused", async () => {
     expect(await code(listPeople(db, { id: "outsider" }))).toBe(403);
     expect(

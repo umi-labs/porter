@@ -2,22 +2,28 @@ import { getDb } from "@porter-hub/db";
 import { AppFrame } from "@/components/porter/app-frame";
 import { PageTitle } from "@/components/porter/frame";
 import { signInWays } from "@/lib/account";
-import { hasPassword } from "@/lib/accounts";
+import { hasPassword, twoFactorEnabled } from "@/lib/accounts";
 import { requireUser } from "@/lib/session";
 import { ProfileForm } from "./profile-form";
 import { SignInWays } from "./sign-in-ways";
+import { TwoFactorSection } from "./two-factor-section";
 
 export const dynamic = "force-dynamic";
 
 export default async function AccountPage() {
   const user = await requireUser();
-  const [ways, password] = await Promise.all([signInWays(getDb(), user.id), hasPassword(getDb(), user.id)]);
+  const [ways, password, twoFactorOn] = await Promise.all([
+    signInWays(getDb(), user.id),
+    hasPassword(getDb(), user.id),
+    twoFactorEnabled(getDb(), user.id),
+  ]);
   return (
     <AppFrame user={user} narrow>
       <PageTitle title="Account" sub={`${user.name} · ${user.email}`} />
       <section className="flex flex-col gap-3">
         <h2 className="text-base font-semibold">Profile</h2>
         <ProfileForm name={user.name} email={user.email} hasPassword={password} />
+        {password && <TwoFactorSection enabled={twoFactorOn} />}
       </section>
       <section className="flex flex-col gap-3">
         <div>

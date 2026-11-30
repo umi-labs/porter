@@ -162,6 +162,7 @@ export function PeopleTable({
                       </Avatar>
                       <span className="font-medium">{p.name}</span>
                       {p.staff && <Badge variant="outline">Staff</Badge>}
+                      {p.twoFactor && <Badge variant="outline">2FA</Badge>}
                       {p.banned && <Badge variant="destructive">Deactivated</Badge>}
                     </span>
                   </TableCell>

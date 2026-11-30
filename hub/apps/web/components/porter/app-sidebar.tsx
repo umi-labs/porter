@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
 import { initials, LogoMark, type Tab } from "./frame";
+import { TwoFactorReminder } from "./two-factor-reminder";
 
 const ICONS: Record<string, typeof FolderIcon> = {
   Overview: LayoutDashboardIcon,
@@ -66,6 +67,7 @@ export function AppSidebar({
   who,
   role,
   here,
+  remindTwoFactor,
 }: {
   projects: { name: string; slug: string }[];
   staff: boolean;
@@ -74,6 +76,7 @@ export function AppSidebar({
   who: string;
   role?: string;
   here?: "people";
+  remindTwoFactor?: boolean;
 }) {
   return (
     <Sidebar collapsible="icon">
@@ -170,6 +173,7 @@ export function AppSidebar({
         )}
       </SidebarContent>
       <SidebarFooter>
+        {remindTwoFactor && <TwoFactorReminder />}
         <UserMenu who={who} role={role} />
       </SidebarFooter>
       <SidebarRail />

@@ -34,6 +34,7 @@ export type Person =
       email: string;
       staff: boolean;
       banned: boolean;
+      twoFactor: boolean;
       hasPassword: boolean;
       memberships: Membership[];
     }
@@ -47,7 +48,13 @@ export type Person =
 export async function listPeople(db: Db, actor: Actor): Promise<Person[]> {
   await staffActor(db, actor);
   const users = await db
-    .select({ id: user.id, name: user.name, email: user.email, banned: user.banned })
+    .select({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      banned: user.banned,
+      twoFactorEnabled: user.twoFactorEnabled,
+    })
     .from(user)
     .where(notLike(user.email, "%porter.invalid"))
     .orderBy(user.name);
@@ -107,9 +114,12 @@ export async function listPeople(db: Db, actor: Actor): Promise<Person[]> {
     ...[...byEmail.values()].sort((a, b) => a.email.localeCompare(b.email)),
     ...users.map((u) => ({
       kind: "user" as const,
-      ...u,
+      id: u.id,
+      name: u.name,
+      email: u.email,
       staff: staffIds.has(u.id),
       banned: u.banned === true,
+      twoFactor: u.twoFactorEnabled === true,
       hasPassword: withPassword.has(u.id),
       memberships: byUser.get(u.id) ?? [],
     })),

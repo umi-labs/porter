@@ -13,7 +13,14 @@ import { runMigrations } from "@porter-hub/db/migrate";
 import { freshDb } from "@porter-hub/db/test-helper";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { deactivateUser, deleteUser, orphanedProjects, reactivateUser, sendPasswordReset } from "./accounts";
+import {
+  deactivateUser,
+  deleteUser,
+  orphanedProjects,
+  reactivateUser,
+  sendPasswordReset,
+  shouldRemindTwoFactor,
+} from "./accounts";
 import { createAuth, type Mail } from "./auth";
 
 let fresh: Awaited<ReturnType<typeof freshDb>>;
@@ -170,6 +177,12 @@ describe("password reset", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(sent).toHaveLength(0);
     expect(await credentialRows("nopw")).toBe(0);
+  });
+  test("the two-factor reminder is for password accounts without it", async () => {
+    expect(await shouldRemindTwoFactor(db, "pw")).toBe(true);
+    expect(await shouldRemindTwoFactor(db, "nopw")).toBe(false);
+    await db.update(user).set({ twoFactorEnabled: true }).where(eq(user.id, "pw"));
+    expect(await shouldRemindTwoFactor(db, "pw")).toBe(false);
   });
   test("staff reset of a user without a password is 409", async () => {
     expect(await code(sendPasswordReset(db, auth, STAFF, "nopw"))).toBe(409);
