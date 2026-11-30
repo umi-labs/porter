@@ -1,6 +1,7 @@
 "use client";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useState, useTransition } from "react";
+import { FilterBar, type FilterField } from "@/components/porter/filter-bar";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Person } from "@/lib/people";
 import { AccessSheet } from "./access-sheet";
@@ -32,13 +32,17 @@ export function PeopleTable({
   projects,
   me,
   staffDomain,
+  filters,
+  total,
 }: {
   people: Person[];
   projects: { slug: string; name: string }[];
   me: string;
   staffDomain: string;
+  filters: FilterField[];
+  /** Everyone before filtering, to tell "nobody matches" from "nobody yet". */
+  total: number;
 }) {
-  const [q, setQ] = useState("");
   const [sheet, setSheet] = useState<{ email?: string; n: number } | null>(null);
   const [opens, setOpens] = useState(0);
   const openSheet = (email?: string) => {
@@ -60,27 +64,18 @@ export function PeopleTable({
         setError(e instanceof Error ? e.message : "Something went wrong");
       }
     });
-  const needle = q.trim().toLowerCase();
-  const shown = people.filter(
-    (p) =>
-      !needle || p.email.includes(needle) || (p.kind === "user" && p.name.toLowerCase().includes(needle)),
-  );
+  const shown = people;
 
   return (
     <div className="animate-enter flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Input
-          type="search"
-          placeholder="Filter…"
-          aria-label="Filter people"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          className="h-9 max-w-56"
-        />
-        <Button className="press" onClick={() => openSheet()}>
-          <PlusIcon /> Invite person
-        </Button>
-      </div>
+      <FilterBar
+        fields={filters}
+        end={
+          <Button size="sm" className="press h-8" onClick={() => openSheet()}>
+            <PlusIcon /> Invite person
+          </Button>
+        }
+      />
       {notice && (
         <p role="status" className="m-0 text-sm">
           {notice}
@@ -107,7 +102,7 @@ export function PeopleTable({
             {shown.length === 0 && (
               <TableRow>
                 <TableCell colSpan={4} className="py-6 text-center text-muted-foreground">
-                  {people.length ? "Nobody matches that filter." : "No people yet."}
+                  {total ? "Nobody matches those filters." : "No people yet."}
                 </TableCell>
               </TableRow>
             )}
