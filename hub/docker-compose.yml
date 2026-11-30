@@ -37,6 +37,9 @@ services:
       FOUNDRY_OIDC_ISSUER: ${FOUNDRY_OIDC_ISSUER:-}
       FOUNDRY_OIDC_CLIENT_ID: ${FOUNDRY_OIDC_CLIENT_ID:-}
       FOUNDRY_OIDC_CLIENT_SECRET: ${FOUNDRY_OIDC_CLIENT_SECRET:-}
+      # Also used by web: listing Foundry's sites for the "Foundry site" picker (same connection and token).
+      FOUNDRY_WEBHOOK_URL: ${FOUNDRY_WEBHOOK_URL:-}
+      FOUNDRY_WEBHOOK_TOKEN: ${FOUNDRY_WEBHOOK_TOKEN:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       STAFF_ORG_SLUG: ${STAFF_ORG_SLUG:-umi}

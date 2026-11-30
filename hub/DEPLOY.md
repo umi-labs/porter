@@ -434,8 +434,11 @@ when a run fails or an apply finishes. All of this is optional.
 2. **Run notices.** In Foundry, choose _Set up notifications_ on the Porter integration. Set the URL and token it
    shows as `FOUNDRY_WEBHOOK_URL` and `FOUNDRY_WEBHOOK_TOKEN`, then redeploy the worker.
 3. **Link projects to Foundry sites.** On a site in Foundry, _Migrate content with Porter_ creates (or re-links) its
-   Porter project. A project made in Porter first can be linked by hand: its Settings → Foundry site, as
-   `<org>/<project>`. The `<org>` part is the project's organisation in the sidebar switcher.
+   Porter project. From Porter, staff pick the site from a searchable list (grouped by organisation) in a
+   project's Settings → Foundry site, or start a new project from a Foundry site on the overview. The list comes
+   from Foundry using the notifications connection from step 2 (`FOUNDRY_WEBHOOK_URL` and `FOUNDRY_WEBHOOK_TOKEN`,
+   which `web` reads too); without it, the ref is typed as `<org>/<project>`. The `<org>` part is the project's
+   organisation in the sidebar switcher.
 4. **Sign in with Foundry** (staff only). Register Porter as a client in Foundry with the redirect URI
    `https://hub.example.com/api/auth/callback/foundry`. Then set `FOUNDRY_OIDC_ISSUER`
    (`https://<foundry>/api/auth`), `FOUNDRY_OIDC_CLIENT_ID` and `FOUNDRY_OIDC_CLIENT_SECRET` on `web`. The

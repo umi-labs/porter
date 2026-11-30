@@ -16,6 +16,7 @@ import {
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { Kbd } from "@/components/ui/kbd";
 import { fmtAgo } from "@/lib/format";
+import { foundrySites } from "@/lib/foundry-sites";
 import { projectHeadline } from "@/lib/headline";
 import { orgContext } from "@/lib/org-context";
 import { attention, recentActivity } from "@/lib/overview";
@@ -90,7 +91,16 @@ export default async function Home() {
           })}
         </ItemGroup>
       )}
-      {staff && <NewProjectForm />}
+      {staff && (
+        <NewProjectForm
+          sites={await foundrySites()}
+          taken={Object.fromEntries(
+            (await listAllProjects(db))
+              .filter((p) => p.foundryRef)
+              .map((p) => [p.foundryRef as string, p.name]),
+          )}
+        />
+      )}
     </AppFrame>
   );
 }

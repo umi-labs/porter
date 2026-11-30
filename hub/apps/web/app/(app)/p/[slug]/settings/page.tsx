@@ -9,8 +9,9 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Separator } from "@/components/ui/separator";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { fmtDate } from "@/lib/format";
+import { foundrySites } from "@/lib/foundry-sites";
 import { roleCan } from "@/lib/permissions";
-import { access, HttpError, isStaff, listInvitations, listMembers } from "@/lib/projects";
+import { access, HttpError, isStaff, listAllProjects, listInvitations, listMembers } from "@/lib/projects";
 import { listSecrets } from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
 import { listShares } from "@/lib/shares";
@@ -54,6 +55,17 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
     if (e instanceof HttpError) notFound(); // 404 and 403 look the same here
     throw e;
   }
+  // Staff link projects to Foundry sites: offer Foundry's list, marking sites already linked elsewhere.
+  const foundry = staff
+    ? {
+        sites: await foundrySites(),
+        taken: Object.fromEntries(
+          (await listAllProjects(db))
+            .filter((p) => p.foundryRef)
+            .map((p) => [p.foundryRef as string, p.name]),
+        ),
+      }
+    : null;
   const now = new Date();
   const sections: [string, string, boolean][] = [
     ["members", "Members and roles", canMembers],
@@ -158,9 +170,14 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
             <Section
               id="foundry"
               title="Foundry site"
-              aside="The Foundry site this project belongs to, as <org>/<project> from its Foundry URL. It sets the project's organisation, and Foundry's own link then uses this project instead of making a new one."
+              aside="Pick the Foundry site this project belongs to. It sets the project's organisation, and Foundry's own link then uses this project instead of making a new one."
             >
-              <FoundryForm slug={slug} current={ctx.project.foundryRef} />
+              <FoundryForm
+                slug={slug}
+                current={ctx.project.foundryRef}
+                sites={foundry?.sites ?? null}
+                taken={foundry?.taken ?? {}}
+              />
             </Section>
           )}
           <Section
