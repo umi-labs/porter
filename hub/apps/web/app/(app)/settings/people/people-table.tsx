@@ -20,7 +20,8 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Person } from "@/lib/people";
 import type { Role } from "@/lib/permissions";
-import { changeRole, remove, resend, revoke } from "./actions";
+import { changeRole, deactivate, reactivate, remove, resend, resetPassword, revoke } from "./actions";
+import { DeleteSheet } from "./delete-sheet";
 import { InviteSheet } from "./invite-sheet";
 
 const ROLES: Role[] = ["owner", "developer", "viewer", "client"];
@@ -35,11 +36,13 @@ const initials = (s: string) =>
 export function PeopleTable({
   people,
   projects,
-  me: _me,
+  me,
+  staffDomain,
 }: {
   people: Person[];
   projects: { slug: string; name: string }[];
   me: string;
+  staffDomain: string;
 }) {
   const [q, setQ] = useState("");
   const [sheet, setSheet] = useState<{ email?: string; n: number } | null>(null);
@@ -49,10 +52,13 @@ export function PeopleTable({
     setSheet({ email, n: opens + 1 });
   };
   const [pending, start] = useTransition();
+  const [deleting, setDeleting] = useState<{ id: string; email: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const run = (fn: () => Promise<unknown>) =>
     start(async () => {
       setError(null);
+      setNotice(null);
       try {
         await fn();
       } catch (e) {
@@ -80,6 +86,11 @@ export function PeopleTable({
           <PlusIcon /> Invite person
         </Button>
       </div>
+      {notice && (
+        <p role="status" className="m-0 text-sm">
+          {notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="m-0 text-sm text-destructive">
           {error}
@@ -201,6 +212,41 @@ export function PeopleTable({
                           Remove from {m.project}
                         </DropdownMenuItem>
                       ))}
+                      {p.id !== me && (
+                        <>
+                          <DropdownMenuSeparator />
+                          {p.hasPassword && (
+                            <DropdownMenuItem
+                              onClick={() =>
+                                run(async () => {
+                                  await resetPassword(p.id);
+                                  setNotice(`Password reset link sent to ${p.email}.`);
+                                })
+                              }
+                            >
+                              Reset password
+                            </DropdownMenuItem>
+                          )}
+                          {p.banned ? (
+                            <DropdownMenuItem onClick={() => run(() => reactivate(p.id))}>
+                              Reactivate
+                            </DropdownMenuItem>
+                          ) : (
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={() => run(() => deactivate(p.id))}
+                            >
+                              Deactivate
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => setDeleting({ id: p.id, email: p.email })}
+                          >
+                            Delete
+                          </DropdownMenuItem>
+                        </>
+                      )}
                     </RowMenu>
                   </TableCell>
                 </TableRow>
@@ -209,6 +255,11 @@ export function PeopleTable({
           </TableBody>
         </Table>
       </div>
+      <DeleteSheet
+        person={deleting}
+        staffDomain={staffDomain}
+        onOpenChange={(o) => !o && setDeleting(null)}
+      />
       <InviteSheet
         key={sheet?.n ?? opens}
         open={sheet !== null}

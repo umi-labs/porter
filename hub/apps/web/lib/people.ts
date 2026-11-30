@@ -45,7 +45,7 @@ export type Person =
 export async function listPeople(db: Db, actor: Actor): Promise<Person[]> {
   await staffActor(db, actor);
   const users = await db
-    .select({ id: user.id, name: user.name, email: user.email })
+    .select({ id: user.id, name: user.name, email: user.email, banned: user.banned })
     .from(user)
     .where(notLike(user.email, "%porter.invalid"))
     .orderBy(user.name);
@@ -107,7 +107,7 @@ export async function listPeople(db: Db, actor: Actor): Promise<Person[]> {
       kind: "user" as const,
       ...u,
       staff: staffIds.has(u.id),
-      banned: false,
+      banned: u.banned === true,
       hasPassword: withPassword.has(u.id),
       memberships: byUser.get(u.id) ?? [],
     })),

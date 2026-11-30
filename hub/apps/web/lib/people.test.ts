@@ -197,6 +197,12 @@ describe("people", () => {
     const rows = await db.select().from(projectInvitation).where(eq(projectInvitation.email, "new@x.test"));
     expect(rows).toHaveLength(1);
   });
+  test("a deactivated account is flagged", async () => {
+    await db.update(user).set({ banned: true }).where(eq(user.id, "outsider"));
+    const p = (await listPeople(db, { id: "staff" })).find((x) => x.email === "outsider@x.test");
+    expect(p).toMatchObject({ kind: "user", banned: true });
+    await db.update(user).set({ banned: false }).where(eq(user.id, "outsider"));
+  });
   test("non-staff is refused", async () => {
     expect(await code(listPeople(db, { id: "outsider" }))).toBe(403);
     expect(

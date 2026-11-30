@@ -20,7 +20,12 @@ export default async function People() {
         title="People"
         sub="Everyone with access to the hub. Invite someone once and give them several projects."
       />
-      <PeopleTable people={people} projects={projects} me={user.id} />
+      <PeopleTable
+        people={people}
+        projects={projects}
+        me={user.id}
+        staffDomain={(process.env.STAFF_EMAIL_DOMAIN ?? "").toLowerCase()}
+      />
     </AppFrame>
   );
 }

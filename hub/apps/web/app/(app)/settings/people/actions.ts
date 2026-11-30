@@ -1,6 +1,8 @@
 "use server";
 import { getDb } from "@porter-hub/db";
 import { revalidatePath } from "next/cache";
+import * as accounts from "@/lib/accounts";
+import { getAuth } from "@/lib/auth";
 import { invitePerson } from "@/lib/people";
 import type { Role } from "@/lib/permissions";
 import * as svc from "@/lib/projects";
@@ -49,4 +51,32 @@ export async function changeRole(slug: string, userId: string, role: Role) {
 export async function remove(slug: string, userId: string) {
   await svc.removeMember(getDb(), await staff(), slug, userId);
   done();
+}
+
+export async function resetPassword(userId: string) {
+  await accounts.sendPasswordReset(getDb(), getAuth(), await requireUser(), userId);
+}
+export async function deactivate(userId: string) {
+  await accounts.deactivateUser(getDb(), await requireUser(), userId);
+  done();
+}
+export async function reactivate(userId: string) {
+  await accounts.reactivateUser(getDb(), await requireUser(), userId);
+  done();
+}
+/** Projects that would be left without an owner if this person went. */
+export async function orphans(userId: string) {
+  await staff();
+  return accounts.orphanedProjects(getDb(), userId);
+}
+export type DeleteState = { error?: string } | null;
+export async function deleteAccount(userId: string, _prev: DeleteState, f: FormData): Promise<DeleteState> {
+  try {
+    await accounts.deleteUser(getDb(), await requireUser(), userId, str(f, "confirm"));
+  } catch (e) {
+    if (e instanceof svc.HttpError) return { error: e.message };
+    throw e;
+  }
+  done();
+  return null;
 }
