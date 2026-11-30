@@ -538,7 +538,7 @@ export function Overview({
 }
 
 /** A filter as a row of links; the current one is filled. Changing a filter goes back to page 1. */
-function FilterChips({
+export function FilterChips({
   label,
   options,
   current,

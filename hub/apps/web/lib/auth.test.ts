@@ -1,4 +1,6 @@
+import { createHmac } from "node:crypto";
 import {
+  account,
   auditLog,
   connect,
   invitation,
@@ -455,5 +457,175 @@ describe("github", () => {
     ])
       await expect(githubStaffUser("t", "umi.test", gh(emails))).rejects.toThrow(/verified Umi email/);
     expect(await githubStaffUser("t", "umi.test", gh([], null))).toBeNull();
+  });
+});
+
+describe("account self-service", () => {
+  const audits = async (action: string, userId: string) =>
+    (
+      await conn.db
+        .select()
+        .from(auditLog)
+        .where(and(eq(auditLog.action, action), eq(auditLog.actorId, userId)))
+    ).length;
+  const staffToken = async (email: string) => ((await googleSignIn(email)) as { token: string }).token;
+
+  test("staff cannot change email off the staff domain", async () => {
+    const token = await staffToken(`mover@${DOMAIN}`);
+    await expect(
+      auth.api.changeEmail({ body: { newEmail: "mover@gmail.com" }, headers: bearer(token) }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    await expect(
+      auth.api.changeEmail({ body: { newEmail: `moved@${DOMAIN}` }, headers: bearer(token) }),
+    ).resolves.toMatchObject({ status: true });
+  });
+  test("client email change mails the new address with the confirm subject", async () => {
+    const token = await clientSession("changer@x.test");
+    sent.length = 0;
+    await auth.api.changeEmail({ body: { newEmail: "changed@x.test" }, headers: bearer(token) });
+    await vi.waitFor(() => expect(sent.some((m) => m.to === "changed@x.test")).toBe(true));
+    expect(sent.find((m) => m.to === "changed@x.test")?.subject).toBe("Confirm your new Porter email");
+    const u = await userByEmail("changer@x.test");
+    expect(await audits("user.email", u.id)).toBe(1);
+  });
+  test("name change is audited", async () => {
+    const token = await clientSession("namer@x.test");
+    await auth.api.updateUser({ body: { name: "New Name" }, headers: bearer(token) });
+    const u = await userByEmail("namer@x.test");
+    expect(u.name).toBe("New Name");
+    expect(await audits("user.name", u.id)).toBe(1);
+  });
+  test("unlinking a sign-in method is audited; the last one can't be removed", async () => {
+    const email = `linker@${DOMAIN}`;
+    const token = await staffToken(email);
+    const u = await userByEmail(email);
+    const now = new Date();
+    await conn.db.insert(account).values({
+      id: `gh-row-${u.id}`,
+      accountId: "github-subject-123",
+      providerId: "github",
+      userId: u.id,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const [googleRow] = await conn.db
+      .select({ id: account.id })
+      .from(account)
+      .where(and(eq(account.userId, u.id), eq(account.providerId, "google")));
+    await auth.api.unlinkAccount({
+      body: { accountId: `gh-row-${u.id}` },
+      headers: bearer(token),
+    });
+    expect(await audits("account.unlink", u.id)).toBe(1);
+    await expect(
+      auth.api.unlinkAccount({
+        body: { accountId: googleRow.id },
+        headers: bearer(token),
+      }),
+    ).rejects.toBeDefined();
+    expect(await audits("account.unlink", u.id)).toBe(1);
+  });
+  test("password change needs the current password", async () => {
+    const email = `pw-change@${DOMAIN}`;
+    const token = await staffToken(email);
+    const u = await userByEmail(email);
+    const now = new Date();
+    await conn.db.insert(account).values({
+      id: `cred-${u.id}`,
+      accountId: u.id,
+      providerId: "credential",
+      userId: u.id,
+      password: await (await auth.$context).password.hash("old-password-123"),
+      createdAt: now,
+      updatedAt: now,
+    });
+    await expect(
+      auth.api.changePassword({
+        body: { currentPassword: "wrong-password-1", newPassword: "new-password-456" },
+        headers: bearer(token),
+      }),
+    ).rejects.toBeDefined();
+    expect(await audits("user.password", u.id)).toBe(0);
+    await auth.api.changePassword({
+      body: { currentPassword: "old-password-123", newPassword: "new-password-456" },
+      headers: bearer(token),
+    });
+    expect(await audits("user.password", u.id)).toBe(1);
+  });
+});
+
+/** RFC 6238 code for an otpauth:// URI's base32 secret (what an authenticator app shows right now). */
+function totpNow(uri: string) {
+  const b32 = new URL(uri).searchParams.get("secret") ?? "";
+  let bits = "";
+  for (const c of b32.replace(/=+$/, "").toUpperCase())
+    bits += "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0");
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => Number.parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const h = createHmac("sha1", key).update(counter).digest();
+  const o = h[h.length - 1] & 15;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+describe("two-factor", () => {
+  const email = `twofa@${DOMAIN}`;
+  const password = "two-factor-pass-1";
+  let token = "";
+  beforeAll(async () => {
+    token = ((await googleSignIn(email)) as { token: string }).token;
+    const u = await userByEmail(email);
+    const now = new Date();
+    await conn.db.insert(account).values({
+      id: `cred-${u.id}`,
+      accountId: u.id,
+      providerId: "credential",
+      userId: u.id,
+      password: await (await auth.$context).password.hash(password),
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+  const cookieOf = (h: Headers) =>
+    (h.getSetCookie?.() ?? [h.get("set-cookie") ?? ""]).map((c) => c.split(";")[0]).join("; ");
+
+  test("turning it on needs the password", async () => {
+    await expect(
+      auth.api.enableTwoFactor({ body: { password: "wrong-password-9" }, headers: bearer(token) }),
+    ).rejects.toBeDefined();
+  });
+
+  test("once on, a password sign-in stops at the code step and a valid code completes it", async () => {
+    const enabled = await auth.api.enableTwoFactor({ body: { password }, headers: bearer(token) });
+    if (!("totpURI" in enabled)) throw new Error("expected a TOTP setup");
+    const { totpURI, backupCodes } = enabled;
+    expect(backupCodes.length).toBeGreaterThan(0);
+    await auth.api.verifyTOTP({ body: { code: totpNow(totpURI) }, headers: bearer(token) });
+    expect((await userByEmail(email)).twoFactorEnabled).toBe(true);
+
+    const signIn = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
+    expect(signIn.response).toMatchObject({ twoFactorRedirect: true });
+    const cookie = cookieOf(signIn.headers);
+    await expect(
+      auth.api.verifyTOTP({ body: { code: "000000" }, headers: new Headers({ cookie }) }),
+    ).rejects.toBeDefined();
+    const done = await auth.api.verifyTOTP({
+      body: { code: totpNow(totpURI) },
+      headers: new Headers({ cookie }),
+    });
+    expect(done).toMatchObject({ token: expect.any(String) });
+  });
+
+  test("no magic link for an account with two-factor on (it would skip the code)", async () => {
+    const u = await userByEmail(email);
+    // A client role is what makes someone eligible for magic links.
+    await conn.db
+      .insert(projectMember)
+      .values({ projectId, userId: u.id, role: "client" })
+      .onConflictDoNothing();
+    sent.length = 0;
+    await auth.api.signInMagicLink({ body: { email }, headers: new Headers() });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).toHaveLength(0);
   });
 });

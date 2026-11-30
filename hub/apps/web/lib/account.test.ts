@@ -51,3 +51,35 @@ test("linked accounts first, then switched-on providers not linked yet", async (
     "google",
   ]);
 });
+
+test("github is linkable for a staff email", async () => {
+  const env = { GITHUB_CLIENT_ID: "gh", GITHUB_CLIENT_SECRET: "s", STAFF_EMAIL_DOMAIN: "umi.test" };
+  const ways = await signInWays(conn.db, "u", env);
+  expect(ways.find((w) => w.id === "github")).toMatchObject({ linkedAt: null, linkable: true });
+  // Already linked, and email and password, are never "linkable".
+  expect(ways.filter((w) => w.linkable).map((w) => w.id)).toEqual(["github"]);
+});
+
+test("nothing is linkable for a client email", async () => {
+  const now = new Date();
+  await conn.db.insert(user).values({
+    id: "c",
+    name: "C",
+    email: "c@client.test",
+    emailVerified: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const env = {
+    GITHUB_CLIENT_ID: "gh",
+    GITHUB_CLIENT_SECRET: "s",
+    GOOGLE_CLIENT_ID: "g",
+    STAFF_EMAIL_DOMAIN: "umi.test",
+  };
+  expect((await signInWays(conn.db, "c", env)).some((w) => w.linkable)).toBe(false);
+});
+
+test("each linked way carries its account row id (what unlinking needs), not the provider's id", async () => {
+  const ways = await signInWays(conn.db, "u", { GOOGLE_CLIENT_ID: "g" });
+  expect(ways.find((w) => w.id === "google")?.accountId).toBe("a2");
+});

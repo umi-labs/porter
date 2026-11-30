@@ -1,5 +1,6 @@
-import { account, type connect } from "@porter-hub/db";
+import { account, type connect, user } from "@porter-hub/db";
 import { eq } from "drizzle-orm";
+import { isStaffEmail } from "./auth";
 
 type Db = ReturnType<typeof connect>["db"];
 
@@ -10,7 +11,15 @@ const LABELS: Record<string, string> = {
   github: "GitHub",
 };
 
-export type SignInWay = { id: string; label: string; linkedAt: Date | null };
+/** `linkable`: not linked yet, and this person could link it now (the providers only accept staff emails). */
+export type SignInWay = {
+  id: string;
+  label: string;
+  linkedAt: Date | null;
+  linkable: boolean;
+  /** The linked account *row* id, which Better Auth's unlinkAccount({ accountId }) expects; null when not linked. */
+  accountId: string | null;
+};
 
 /**
  * How a user can sign in: every account row they have, plus each sign-in provider this hub has
@@ -23,7 +32,7 @@ export async function signInWays(
   env: Record<string, string | undefined> = process.env,
 ): Promise<SignInWay[]> {
   const rows = await db
-    .select({ id: account.providerId, linkedAt: account.createdAt })
+    .select({ id: account.providerId, linkedAt: account.createdAt, accountId: account.id })
     .from(account)
     .where(eq(account.userId, userId))
     .orderBy(account.createdAt);
@@ -33,8 +42,12 @@ export async function signInWays(
     env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && "github",
   ].filter((p): p is string => !!p);
   const linked = new Set(rows.map((r) => r.id));
+  const [u] = await db.select({ email: user.email }).from(user).where(eq(user.id, userId));
+  const staff = !!u && isStaffEmail(u.email, env.STAFF_EMAIL_DOMAIN ?? "");
   return [
-    ...rows.map((r) => ({ ...r, label: LABELS[r.id] ?? r.id })),
-    ...on.filter((p) => !linked.has(p)).map((id) => ({ id, label: LABELS[id], linkedAt: null })),
+    ...rows.map((r) => ({ ...r, label: LABELS[r.id] ?? r.id, linkable: false })),
+    ...on
+      .filter((p) => !linked.has(p))
+      .map((id) => ({ id, label: LABELS[id], linkedAt: null, linkable: staff, accountId: null })),
   ];
 }

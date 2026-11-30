@@ -15,7 +15,7 @@ import { listSecrets } from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
 import { listShares } from "@/lib/shares";
 import { DataTable, Section } from "@/lib/view-parts";
-import { deleteSecret, invite, removeMember, revoke, revokeShare, setRole } from "./actions";
+import { deleteSecret, invite, removeMember, resend, revoke, revokeShare, setRole } from "./actions";
 import { SecretForm } from "./secret-form";
 import { ShareForm } from "./share-form";
 
@@ -118,6 +118,11 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
                           ({i.role}), expires {fmtDate(i.expiresAt)}
                         </span>
                       </span>
+                      <form action={resend.bind(null, slug, i.email)}>
+                        <Button type="submit" variant="outline" className="press">
+                          Resend
+                        </Button>
+                      </form>
                       <form action={revoke.bind(null, slug, i.id)}>
                         <Button type="submit" variant="destructive" className="press">
                           Revoke

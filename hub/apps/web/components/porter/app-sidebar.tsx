@@ -14,6 +14,7 @@ import {
   TerminalIcon,
   TriangleAlertIcon,
   UploadIcon,
+  UsersIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -44,6 +45,7 @@ import {
 } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
 import { initials, LogoMark, type Tab } from "./frame";
+import { TwoFactorReminder } from "./two-factor-reminder";
 
 const ICONS: Record<string, typeof FolderIcon> = {
   Overview: LayoutDashboardIcon,
@@ -64,6 +66,8 @@ export function AppSidebar({
   tabs = [],
   who,
   role,
+  here,
+  remindTwoFactor,
 }: {
   projects: { name: string; slug: string }[];
   staff: boolean;
@@ -71,6 +75,8 @@ export function AppSidebar({
   tabs?: Tab[];
   who: string;
   role?: string;
+  here?: "people";
+  remindTwoFactor?: boolean;
 }) {
   return (
     <Sidebar collapsible="icon">
@@ -116,19 +122,17 @@ export function AppSidebar({
         <SidebarGroup>
           <SidebarGroupLabel>Projects</SidebarGroupLabel>
           <SidebarMenu>
-            {staff && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  className={row}
-                  isActive={!current}
-                  tooltip="All projects"
-                  render={<Link href="/" aria-current={current ? undefined : "page"} />}
-                >
-                  <LayersIcon />
-                  <span>All projects</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                className={row}
+                isActive={!current && !here}
+                tooltip="Overview"
+                render={<Link href="/" aria-current={current || here ? undefined : "page"} />}
+              >
+                <LayersIcon />
+                <span>Overview</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
             {projects.map((p) => {
               const active = p.slug === current?.slug;
               return (
@@ -147,8 +151,29 @@ export function AppSidebar({
             })}
           </SidebarMenu>
         </SidebarGroup>
+        {staff && (
+          <SidebarGroup>
+            <SidebarGroupLabel>Settings</SidebarGroupLabel>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  className={row}
+                  isActive={here === "people"}
+                  tooltip="People"
+                  render={
+                    <Link href="/settings/people" aria-current={here === "people" ? "page" : undefined} />
+                  }
+                >
+                  <UsersIcon />
+                  <span>People</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroup>
+        )}
       </SidebarContent>
       <SidebarFooter>
+        {remindTwoFactor && <TwoFactorReminder />}
         <UserMenu who={who} role={role} />
       </SidebarFooter>
       <SidebarRail />

@@ -11,7 +11,7 @@ import {
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ensureStaffOrg, staffOrgSlug } from "./auth";
-import { type SendMail, smtpMailer } from "./mail";
+import { envMailer, type Mail, type SendMail } from "./mail";
 import { type Action, type Db, type Role, roleCan } from "./permissions";
 
 export class HttpError extends Error {
@@ -25,7 +25,8 @@ export class HttpError extends Error {
   }
 }
 
-export type Actor = { id: string };
+/** `staff` is set only by `staffActor`, after the staff-org check: such an actor may manage any project. */
+export type Actor = { id: string; staff?: true };
 const roles = ["owner", "developer", "viewer", "client"] as const;
 const slugRe = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
@@ -61,7 +62,7 @@ export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export const audit = (
   tx: Tx | Db,
   actor: Actor,
-  projectId: string,
+  projectId: string | null,
   action: string,
   targetId: string,
   detail?: object,
@@ -90,7 +91,20 @@ export async function access(
       and(eq(projectMember.projectId, project.id), eq(projectMember.userId, actor.id)),
     )
     .where(eq(project.slug, slug));
+  if (actor.staff) {
+    // Staff (via staffActor) act as owner on any project, member or not.
+    const [p] = row ? [row.project] : await db.select().from(project).where(eq(project.slug, slug));
+    if (p) return checkAccess({ project: p, role: "owner" }, action, archivedOk);
+  }
   if (!row) throw new HttpError(404, "Project not found");
+  return checkAccess(row, action, archivedOk);
+}
+
+function checkAccess(
+  row: { project: typeof project.$inferSelect; role: Role },
+  action: Action,
+  archivedOk: boolean,
+) {
   if (!roleCan(row.role, action)) throw new HttpError(403, "You don't have permission to do that");
   // An archived project is waiting for retention to delete it: nothing new goes in.
   if (row.project.archivedAt && !archivedOk && WRITES.includes(action))
@@ -136,6 +150,15 @@ export async function listProjects(db: Db, actor: Actor) {
   });
 }
 
+/** Every live project (staff pickers). */
+export async function listAllProjects(db: Db) {
+  return db
+    .select({ slug: project.slug, name: project.name })
+    .from(project)
+    .where(isNull(project.archivedAt))
+    .orderBy(project.name);
+}
+
 export async function getProject(db: Db, actor: Actor, slug: string) {
   const { project: p, role } = await access(db, actor, slug, "view");
   return { id: p.id, name: p.name, slug: p.slug, summary: p.summary, role };
@@ -149,6 +172,12 @@ export async function isStaff(db: Db, actor: Actor) {
     .innerJoin(organization, eq(organization.id, member.organizationId))
     .where(and(eq(member.userId, actor.id), eq(organization.slug, staffOrgSlug())));
   return !!staff;
+}
+
+/** The caller as a staff actor (may manage any project), or 403 if they aren't staff. */
+export async function staffActor(db: Db, actor: Actor): Promise<Actor & { staff: true }> {
+  if (!(await isStaff(db, actor))) throw new HttpError(403, "Staff only");
+  return { id: actor.id, staff: true };
 }
 
 export async function createProject(db: Db, actor: Actor, input: z.infer<typeof schemas.createProject>) {
@@ -278,7 +307,7 @@ export async function createInvitation(
   slug: string,
   input: z.infer<typeof schemas.invite>,
   // No SMTP configured (dev, tests): the invitation is still made, just not mailed.
-  send: SendMail | null = process.env.SMTP_HOST ? smtpMailer() : null,
+  send: SendMail | null = envMailer(),
 ) {
   const { project: p } = await access(db, actor, slug, "manage_members");
   const inv = await db.transaction(async (tx) => {
@@ -307,19 +336,82 @@ export async function createInvitation(
     return { id: inv.id, email: inv.email, role: inv.role, expiresAt: inv.expiresAt };
   });
   // After commit, not awaited: a mail outage must not fail (or slow) the invite itself.
-  send?.({
-    to: inv.email,
-    subject: `You've been invited to ${p.name} on Porter`,
+  mailInvite(send, inviteMail(inv.email, [{ project: p.name, role: inv.role }], inv.expiresAt));
+  return inv;
+}
+
+/** The invitation email for one or more projects. */
+export function inviteMail(to: string, items: { project: string; role: Role }[], expiresAt: Date): Mail {
+  const one = items.length === 1;
+  return {
+    to,
+    subject: one
+      ? `You've been invited to ${items[0].project} on Porter`
+      : `You've been invited to ${items.length} projects on Porter`,
     text: [
-      `You've been invited to ${p.name} on Porter as ${inv.role}.`,
+      one
+        ? `You've been invited to ${items[0].project} on Porter as ${items[0].role}.`
+        : "You've been invited to these projects on Porter:",
+      ...(one ? [] : items.map((i) => `- ${i.project} (${i.role})`)),
       "",
       `Sign in with this email address at ${process.env.BETTER_AUTH_URL ?? ""}/sign-in`,
       "and we'll send you a sign-in link.",
       "",
-      `The invitation expires on ${inv.expiresAt.toUTCString()}.`,
+      `The invitation expires on ${expiresAt.toUTCString()}.`,
     ].join("\n"),
-  }).catch((e) => console.error("invitation mail failed:", e));
-  return inv;
+  };
+}
+
+/** Sends after commit, not awaited: a mail outage must not fail (or slow) the change itself. */
+export function mailInvite(send: SendMail | null, m: Mail) {
+  send?.(m).catch((e) => console.error("invitation mail failed:", e));
+}
+
+/**
+ * Re-sends an email's open invitations: for one project (`slug`, needs manage_members there) or, for a staff
+ * actor, every project. Per project the newest unaccepted row gets a fresh expiry and older ones are dropped,
+ * so a resend never brings back duplicates. One mail; 404 when there is nothing to resend.
+ */
+export async function resendInvitations(
+  db: Db,
+  actor: Actor,
+  rawEmail: string,
+  slug: string | null,
+  send: SendMail | null = envMailer(),
+) {
+  const email = parse(schemas.invite, { email: rawEmail }).email;
+  let only: string | null = null;
+  if (slug) only = (await access(db, actor, slug, "manage_members")).project.id;
+  else if (!actor.staff) throw new HttpError(403, "Staff only");
+  const expiresAt = new Date(Date.now() + INVITE_DAYS * 86_400_000);
+  const items = await db.transaction(async (tx) => {
+    const rows = await tx
+      .select({ inv: projectInvitation, name: project.name })
+      .from(projectInvitation)
+      .innerJoin(project, eq(project.id, projectInvitation.projectId))
+      .where(
+        and(
+          eq(projectInvitation.email, email),
+          isNull(projectInvitation.acceptedAt),
+          isNull(project.archivedAt),
+          only ? eq(projectInvitation.projectId, only) : undefined,
+        ),
+      )
+      .orderBy(desc(projectInvitation.createdAt));
+    const newest = new Map<string, (typeof rows)[number]>();
+    for (const r of rows) if (!newest.has(r.inv.projectId)) newest.set(r.inv.projectId, r);
+    const keep = new Set([...newest.values()].map((r) => r.inv.id));
+    const drop = rows.filter((r) => !keep.has(r.inv.id)).map((r) => r.inv.id);
+    if (drop.length) await tx.delete(projectInvitation).where(inArray(projectInvitation.id, drop));
+    for (const r of newest.values()) {
+      await tx.update(projectInvitation).set({ expiresAt }).where(eq(projectInvitation.id, r.inv.id));
+      await audit(tx, actor, r.inv.projectId, "invitation.resend", r.inv.id, { email });
+    }
+    return [...newest.values()].map((r) => ({ project: r.name, role: r.inv.role }));
+  });
+  if (items.length === 0) throw new HttpError(404, "No invitation to resend");
+  mailInvite(send, inviteMail(email, items, expiresAt));
+  return { projects: items.length };
 }
 
 export async function revokeInvitation(db: Db, actor: Actor, slug: string, id: string) {

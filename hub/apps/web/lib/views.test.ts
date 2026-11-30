@@ -31,6 +31,7 @@ import {
   overview,
   PAGE_SIZE,
   urlFilter,
+  urlRows,
   urlsPage,
 } from "./snapshot-reader";
 import { hexToBase64, keys, presignPut } from "./storage";
@@ -293,6 +294,12 @@ describe("snapshot queries", () => {
       { url: "/gone", status: 404, target: "none", targetTitle: null },
     ]);
     expect(urlsPage(snapDir, 1)?.counts).toEqual({ all: 2, mapped: 1, unmapped: 1 });
+  });
+  test("every adapter route for the structure views (not the crawl copy)", () => {
+    expect(urlRows(snapDir)).toEqual([
+      { url: "/about", status: 200, mapped: true },
+      { url: "/gone", status: 404, mapped: false },
+    ]);
   });
   test("url filters: mapped or not, and search", () => {
     expect(urlsPage(snapDir, 1, { show: "unmapped" })?.rows.map((r) => r.url)).toEqual(["/gone"]);

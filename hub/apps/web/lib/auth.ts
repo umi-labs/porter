@@ -17,7 +17,15 @@ import {
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { bearer, deviceAuthorization, genericOAuth, magicLink, organization } from "better-auth/plugins";
+import {
+  admin,
+  bearer,
+  deviceAuthorization,
+  genericOAuth,
+  magicLink,
+  organization,
+  twoFactor,
+} from "better-auth/plugins";
 import type { BetterAuthPlugin } from "better-auth/types";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { type Mail, smtpMailer } from "./mail";
@@ -39,6 +47,17 @@ export function isStaffEmail(email: string, domain: string) {
     at === email.lastIndexOf("@") &&
     email.slice(at + 1).toLowerCase() === domain.toLowerCase()
   );
+}
+
+/** Whether the account with this email has a password (a credential sign-in method). */
+async function hasCredential(db: Db, email: string) {
+  const [a] = await db
+    .select({ id: account.id })
+    .from(account)
+    .innerJoin(user, eq(user.id, account.userId))
+    .where(and(lower(user.email, email), eq(account.providerId, "credential")))
+    .limit(1);
+  return !!a;
 }
 
 const lower = (
@@ -68,7 +87,13 @@ async function mayGetMagicLink(db: Db, email: string) {
       .where(and(lower(user.email, email), eq(projectMember.role, "client")))
       .limit(1),
   ]);
-  return invited.length + client.length > 0;
+  // Two-factor guards password sign-in only; a magic link would skip the code, so those accounts get none.
+  const [twoFactorOn] = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(and(lower(user.email, email), eq(user.twoFactorEnabled, true)))
+    .limit(1);
+  return !twoFactorOn && invited.length + client.length > 0;
 }
 
 // The one staff org (org membership there = staff); shared with the worker's invite-staff script.
@@ -276,21 +301,62 @@ export function createAuth(
     },
   } satisfies BetterAuthPlugin;
 
+  // Staff stay staff: their email can only move to another staff-domain address. A plugin hook (like the one
+  // above) so the session lookup sees bearer tokens too.
+  const staffEmailStaysStaff = {
+    id: "porter-staff-email-stays-staff",
+    hooks: {
+      before: [
+        {
+          matcher: (ctx) => ctx.path === "/change-email",
+          handler: createAuthMiddleware(async (ctx) => {
+            const s = await auth.api.getSession({ headers: ctx.headers ?? new Headers() });
+            const to = String(ctx.body?.newEmail ?? "");
+            if (s && isStaffEmail(s.user.email, domain) && !isStaffEmail(to, domain)) {
+              throw new APIError("FORBIDDEN", { message: `Staff email must stay on @${domain}` });
+            }
+          }),
+        },
+      ],
+    },
+  } satisfies BetterAuthPlugin;
+
   const auth = betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
     database: drizzleAdapter(db, { provider: "pg", schema }),
     advanced: { useSecureCookies: env.NODE_ENV === "production" },
-    emailAndPassword: { enabled: true, minPasswordLength: 12, requireEmailVerification: true },
+    emailAndPassword: {
+      enabled: true,
+      minPasswordLength: 12,
+      requireEmailVerification: true,
+      // Only ever reached for accounts that already have a password (see the /request-password-reset hook).
+      sendResetPassword: async ({ user: u, url }) => {
+        sendMail({
+          to: u.email,
+          subject: "Reset your Porter password",
+          text: `Choose a new password: ${url}\n\nThe link expires in 1 hour. If you didn't ask for this, ignore it.`,
+        }).catch((e) => console.error("password reset mail failed:", e));
+      },
+    },
     emailVerification: {
       sendOnSignUp: true,
       sendVerificationEmail: async ({ user: u, url }) => {
+        // An email change mails the *new* address through here too; the stored email is still the old one.
+        const [stored] = await db.select({ email: user.email }).from(user).where(eq(user.id, u.id));
+        const change = !!stored && stored.email.toLowerCase() !== u.email.toLowerCase();
         await sendMail({
           to: u.email,
-          subject: "Verify your Porter email",
-          text: `Verify your email: ${url}`,
+          subject: change ? "Confirm your new Porter email" : "Verify your Porter email",
+          text: change
+            ? `Confirm this is your new Porter email: ${url}\n\nYour email changes once you open the link.`
+            : `Verify your email: ${url}`,
         });
       },
+    },
+    user: {
+      // Verified users confirm from the new address (the mail above); nothing changes until they open it.
+      changeEmail: { enabled: true },
     },
     socialProviders: {
       ...(google.clientId
@@ -325,6 +391,16 @@ export function createAuth(
       // Password sign-up is for staff: it needs the id of a pending staff-org invitation for exactly this email.
       // The id is the secret (invite-staff prints it); knowing an invited address is not enough.
       before: createAuthMiddleware(async (ctx) => {
+        // Better Auth's reset would *create* a password for an account without one, so only accounts that
+        // already have a password get a reset. Same response either way (no account enumeration).
+        if (ctx.path === "/request-password-reset") {
+          if (!(await hasCredential(db, String(ctx.body?.email ?? ""))))
+            return ctx.json({
+              status: true,
+              message: "If this email exists in our system, check your email for the reset link",
+            });
+          return;
+        }
         if (ctx.path !== "/sign-up/email") return;
         const email = String(ctx.body?.email ?? "");
         const id = String(ctx.body?.invitationId ?? "");
@@ -346,8 +422,47 @@ export function createAuth(
           : [];
         if (!inv) throw new APIError("FORBIDDEN", { message: "Sign-up is by staff invitation only" });
       }),
+      // Account changes people make themselves go in the audit log (no project).
+      after: createAuthMiddleware(async (ctx) => {
+        const action = {
+          "/update-user": "user.name",
+          "/change-password": "user.password",
+          "/change-email": "user.email",
+          "/unlink-account": "account.unlink",
+        }[ctx.path];
+        if (!action || ctx.context.returned instanceof Error) return;
+        if (action === "user.name" && ctx.body?.name === undefined) return;
+        const id = ctx.context.session?.user.id;
+        if (!id) return;
+        const detail =
+          action === "user.email"
+            ? { to: String(ctx.body?.newEmail ?? "").toLowerCase() }
+            : action === "account.unlink"
+              ? { accountId: String(ctx.body?.accountId ?? "") }
+              : {};
+        await db
+          .insert(auditLog)
+          .values({ projectId: null, actorId: id, action, targetType: "user", targetId: id, detail });
+      }),
     },
     databaseHooks: {
+      account: {
+        create: {
+          // A sign-in method added while signed in is a link (sign-ups and first sign-ins have no session).
+          after: async (acc, ctx) => {
+            const by = ctx?.context.session?.user.id;
+            if (!by || by !== acc.userId) return;
+            await db.insert(auditLog).values({
+              projectId: null,
+              actorId: by,
+              action: "account.link",
+              targetType: "user",
+              targetId: by,
+              detail: { provider: acc.providerId },
+            });
+          },
+        },
+      },
       user: {
         create: {
           // A magic link only ever creates a user who still has a pending project invitation.
@@ -403,7 +518,13 @@ export function createAuth(
       }),
       deviceAuthorization({ validateClient: (id) => id === CLI_CLIENT_ID, verificationUri: "/device" }),
       bearer(),
+      // Only for its ban enforcement (a banned user gets no new session by any route). Its /admin/* endpoints
+      // stay inert: nobody has user.role "admin"; staff manage accounts through lib/accounts.ts.
+      admin(),
+      // Optional authenticator-app codes (and backup codes) for password sign-in.
+      twoFactor({ issuer: "Porter" }),
       staffDeviceApproval,
+      staffEmailStaysStaff,
       ...(foundryOn
         ? [
             genericOAuth({
