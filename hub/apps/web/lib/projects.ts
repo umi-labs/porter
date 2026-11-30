@@ -25,7 +25,8 @@ export class HttpError extends Error {
   }
 }
 
-export type Actor = { id: string };
+/** `staff` is set only by `staffActor`, after the staff-org check: such an actor may manage any project. */
+export type Actor = { id: string; staff?: true };
 const roles = ["owner", "developer", "viewer", "client"] as const;
 const slugRe = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
@@ -61,7 +62,7 @@ export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export const audit = (
   tx: Tx | Db,
   actor: Actor,
-  projectId: string,
+  projectId: string | null,
   action: string,
   targetId: string,
   detail?: object,
@@ -90,7 +91,20 @@ export async function access(
       and(eq(projectMember.projectId, project.id), eq(projectMember.userId, actor.id)),
     )
     .where(eq(project.slug, slug));
+  if (actor.staff) {
+    // Staff (via staffActor) act as owner on any project, member or not.
+    const [p] = row ? [row.project] : await db.select().from(project).where(eq(project.slug, slug));
+    if (p) return checkAccess({ project: p, role: "owner" }, action, archivedOk);
+  }
   if (!row) throw new HttpError(404, "Project not found");
+  return checkAccess(row, action, archivedOk);
+}
+
+function checkAccess(
+  row: { project: typeof project.$inferSelect; role: Role },
+  action: Action,
+  archivedOk: boolean,
+) {
   if (!roleCan(row.role, action)) throw new HttpError(403, "You don't have permission to do that");
   // An archived project is waiting for retention to delete it: nothing new goes in.
   if (row.project.archivedAt && !archivedOk && WRITES.includes(action))
@@ -149,6 +163,12 @@ export async function isStaff(db: Db, actor: Actor) {
     .innerJoin(organization, eq(organization.id, member.organizationId))
     .where(and(eq(member.userId, actor.id), eq(organization.slug, staffOrgSlug())));
   return !!staff;
+}
+
+/** The caller as a staff actor (may manage any project), or 403 if they aren't staff. */
+export async function staffActor(db: Db, actor: Actor): Promise<Actor & { staff: true }> {
+  if (!(await isStaff(db, actor))) throw new HttpError(403, "Staff only");
+  return { id: actor.id, staff: true };
 }
 
 export async function createProject(db: Db, actor: Actor, input: z.infer<typeof schemas.createProject>) {
