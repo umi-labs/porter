@@ -308,12 +308,14 @@ Porter account; the account is then linked.
 
 ## 8. SMTP
 
-The web sends two kinds of mail: client magic links (valid for 5 minutes) and email verification for password
-sign-ups. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Any SMTP
+The web sends three kinds of mail: an invitation email when someone is invited to a project, client magic
+links (valid for 5 minutes) and email verification for password sign-ups. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Any SMTP
 provider works (Postmark, SES, Mailgun, Google Workspace SMTP relay). Port 587 uses STARTTLS, port 465 implicit TLS.
 
 To check it, invite a client to a project, then ask for a magic link with that email on the sign-in page. A failed
-send is logged by `web` as `magic link mail failed: …`. The page doesn't say, on purpose, so it can't reveal which
+send is logged by `web` as `magic link mail failed: …` (or `invitation mail failed: …`). With `SMTP_HOST` unset,
+invitations are still made but not emailed. For Resend: host `smtp.resend.com`, user `resend`, the API key as the
+password, and `SMTP_FROM` on a domain verified in Resend. The page doesn't say, on purpose, so it can't reveal which
 emails are invited.
 
 ## 9. Backups and restore

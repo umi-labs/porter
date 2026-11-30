@@ -13,7 +13,8 @@ import { freshDb } from "@porter-hub/db/test-helper";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { makeApi } from "./api";
-import { isStaff } from "./projects";
+import type { Mail } from "./mail";
+import { createInvitation, isStaff } from "./projects";
 
 let fresh: Awaited<ReturnType<typeof freshDb>>;
 let conn: ReturnType<typeof connect>;
@@ -285,6 +286,30 @@ describe("invitations", () => {
     expect(await status(api.revokeInvitation(req("owner", "DELETE"), { ...slug, id: inv.id }))).toBe(404);
     expect(await audited("invitation.create")).toBe(1);
     expect(await audited("invitation.revoke")).toBe(1);
+  });
+  test("an invitation emails the invitee; a mail failure does not fail the invite", async () => {
+    const sent: Mail[] = [];
+    const inv = await createInvitation(
+      conn.db,
+      { id: "owner" },
+      "acme",
+      { email: "mailme@x.test", role: "client" },
+      async (m) => {
+        sent.push(m);
+      },
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: "mailme@x.test", subject: expect.stringContaining("Acme") });
+    expect(sent[0].text).toContain("/sign-in");
+    const broken = await createInvitation(
+      conn.db,
+      { id: "owner" },
+      "acme",
+      { email: "down@x.test", role: "client" },
+      () => Promise.reject(new Error("smtp down")),
+    );
+    expect(broken.email).toBe("down@x.test");
+    expect(inv.email).toBe("mailme@x.test");
   });
   test("inviting an existing member is a 409", async () => {
     expect(await status(api.createInvitation(req("owner", "POST", { email: "dev@x.test" }), slug))).toBe(409);

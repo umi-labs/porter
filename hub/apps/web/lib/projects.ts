@@ -11,6 +11,7 @@ import {
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ensureStaffOrg, staffOrgSlug } from "./auth";
+import { type SendMail, smtpMailer } from "./mail";
 import { type Action, type Db, type Role, roleCan } from "./permissions";
 
 export class HttpError extends Error {
@@ -276,9 +277,11 @@ export async function createInvitation(
   actor: Actor,
   slug: string,
   input: z.infer<typeof schemas.invite>,
+  // No SMTP configured (dev, tests): the invitation is still made, just not mailed.
+  send: SendMail | null = process.env.SMTP_HOST ? smtpMailer() : null,
 ) {
   const { project: p } = await access(db, actor, slug, "manage_members");
-  return db.transaction(async (tx) => {
+  const inv = await db.transaction(async (tx) => {
     const [existing] = await tx
       .select({ id: user.id })
       .from(user)
@@ -303,6 +306,20 @@ export async function createInvitation(
     await audit(tx, actor, p.id, "invitation.create", inv.id, { email: inv.email, role: inv.role });
     return { id: inv.id, email: inv.email, role: inv.role, expiresAt: inv.expiresAt };
   });
+  // After commit, not awaited: a mail outage must not fail (or slow) the invite itself.
+  send?.({
+    to: inv.email,
+    subject: `You've been invited to ${p.name} on Porter`,
+    text: [
+      `You've been invited to ${p.name} on Porter as ${inv.role}.`,
+      "",
+      `Sign in with this email address at ${process.env.BETTER_AUTH_URL ?? ""}/sign-in`,
+      "and we'll send you a sign-in link.",
+      "",
+      `The invitation expires on ${inv.expiresAt.toUTCString()}.`,
+    ].join("\n"),
+  }).catch((e) => console.error("invitation mail failed:", e));
+  return inv;
 }
 
 export async function revokeInvitation(db: Db, actor: Actor, slug: string, id: string) {
