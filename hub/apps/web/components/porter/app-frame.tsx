@@ -5,8 +5,9 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { shouldRemindTwoFactor } from "@/lib/accounts";
+import { orgContext } from "@/lib/org-context";
 import { type Role, roleCan } from "@/lib/permissions";
-import { isStaff, listProjects } from "@/lib/projects";
+import { isStaff, listAllProjects, listProjects } from "@/lib/projects";
 import { cn } from "@/lib/utils";
 import { AppSidebar } from "./app-sidebar";
 import { type Crumb, Crumbs, type Tab } from "./frame";
@@ -38,15 +39,20 @@ export async function AppFrame({
     cookies(),
     shouldRemindTwoFactor(getDb(), user.id),
   ]);
+  const { orgs, org, only } = await orgContext(staff ? await listAllProjects(getDb()) : projects);
   return (
     <TooltipProvider delay={500}>
       <SidebarProvider defaultOpen={jar.get("sidebar_state")?.value !== "false"}>
         <AppSidebar
-          projects={projects.map((p) => ({ name: p.name, slug: p.slug }))}
+          projects={projects
+            .filter((p) => !only || only.includes(p.slug))
+            .map((p) => ({ name: p.name, slug: p.slug }))}
           staff={staff}
           current={project}
           here={here}
           remindTwoFactor={remindTwoFactor}
+          orgs={orgs}
+          org={org}
           tabs={tabs}
           who={user.name || user.email}
           role={role}

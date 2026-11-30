@@ -120,6 +120,7 @@ export async function listProjects(db: Db, actor: Actor) {
       name: project.name,
       slug: project.slug,
       summary: project.summary,
+      foundryRef: project.foundryRef,
       role: projectMember.role,
     })
     .from(projectMember)
@@ -153,7 +154,7 @@ export async function listProjects(db: Db, actor: Actor) {
 /** Every live project (staff pickers). */
 export async function listAllProjects(db: Db) {
   return db
-    .select({ slug: project.slug, name: project.name })
+    .select({ slug: project.slug, name: project.name, foundryRef: project.foundryRef })
     .from(project)
     .where(isNull(project.archivedAt))
     .orderBy(project.name);

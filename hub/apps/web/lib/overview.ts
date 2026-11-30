@@ -14,7 +14,8 @@ const FEED_RAW = ["version.commit", "run.create", "upload.complete", "member.add
 const FEED_CLIENT = ["version.commit", "upload.complete"];
 
 /** What needs a look across the viewer's projects: live or recently failed runs, and projects with problems. */
-export async function attention(db: Db, actor: Actor) {
+/** `only`: limit to these project slugs (one organisation); omitted means all the viewer's projects. */
+export async function attention(db: Db, actor: Actor, only?: string[]) {
   const runs = await db
     .select({ id: run.id, slug: project.slug, project: project.name, state: run.state, at: run.createdAt })
     .from(run)
@@ -26,6 +27,7 @@ export async function attention(db: Db, actor: Actor) {
     .where(
       and(
         isNull(project.archivedAt),
+        only ? inArray(project.slug, only.length ? only : [""]) : undefined,
         inArray(projectMember.role, RAW),
         or(
           inArray(run.state, ["queued", "running"]),
@@ -35,6 +37,7 @@ export async function attention(db: Db, actor: Actor) {
     )
     .orderBy(desc(run.createdAt));
   const projects = (await listProjects(db, actor)).flatMap((p) => {
+    if (only && !only.includes(p.slug)) return [];
     const h = projectHeadline(p.latest?.status ?? null);
     return h && (h.state === "errors" || h.state === "interrupted")
       ? [{ slug: p.slug, project: p.name, state: h.state, label: h.label }]
@@ -53,7 +56,7 @@ export async function attention(db: Db, actor: Actor) {
 }
 
 /** The latest events on the viewer's projects, filtered by what their role may see. */
-export async function recentActivity(db: Db, actor: Actor, limit = 15) {
+export async function recentActivity(db: Db, actor: Actor, limit = 15, only?: string[]) {
   return db
     .select({
       id: auditLog.id,
@@ -79,6 +82,7 @@ export async function recentActivity(db: Db, actor: Actor, limit = 15) {
     .where(
       and(
         isNull(project.archivedAt),
+        only ? inArray(project.slug, only.length ? only : [""]) : undefined,
         or(
           and(inArray(projectMember.role, RAW), inArray(auditLog.action, FEED_RAW)),
           and(eq(projectMember.role, "client"), inArray(auditLog.action, FEED_CLIENT)),

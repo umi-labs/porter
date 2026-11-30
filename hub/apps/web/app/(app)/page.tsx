@@ -17,8 +17,9 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle }
 import { Kbd } from "@/components/ui/kbd";
 import { fmtAgo } from "@/lib/format";
 import { projectHeadline } from "@/lib/headline";
+import { orgContext } from "@/lib/org-context";
 import { attention, recentActivity } from "@/lib/overview";
-import { isStaff, listProjects } from "@/lib/projects";
+import { isStaff, listAllProjects, listProjects } from "@/lib/projects";
 import { requireUser } from "@/lib/session";
 import { NewProjectForm } from "./new-project-form";
 
@@ -28,12 +29,10 @@ export const dynamic = "force-dynamic";
 export default async function Home() {
   const user = await requireUser();
   const db = getDb();
-  const [projects, staff, needs, events] = await Promise.all([
-    listProjects(db, user),
-    isStaff(db, user),
-    attention(db, user),
-    recentActivity(db, user),
-  ]);
+  const [mine, staff] = await Promise.all([listProjects(db, user), isStaff(db, user)]);
+  const { only } = await orgContext(staff ? await listAllProjects(db) : mine);
+  const projects = only ? mine.filter((p) => only.includes(p.slug)) : mine;
+  const [needs, events] = await Promise.all([attention(db, user, only), recentActivity(db, user, 15, only)]);
   return (
     <AppFrame user={user} narrow>
       <PageTitle title="Overview" />
