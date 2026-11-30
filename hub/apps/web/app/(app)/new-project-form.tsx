@@ -1,14 +1,27 @@
 "use client";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
+import { type FoundrySite, FoundrySitePicker } from "@/components/porter/foundry-site-picker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { createProject } from "./actions";
+import type { FoundrySites } from "@/lib/foundry-sites";
+import { createFromFoundry, createProject } from "./actions";
 
 /** Name, and an optional slug (made from the name when left empty). */
-export function NewProjectForm() {
+export function NewProjectForm({
+  sites,
+  taken = {},
+}: {
+  sites?: FoundrySites | null;
+  taken?: Record<string, string>;
+}) {
   const [state, action, pending] = useActionState<{ error?: string } | null, FormData>(createProject, null);
+  const [fState, fAction, fPending] = useActionState<{ error?: string } | null, FormData>(
+    createFromFoundry,
+    null,
+  );
+  const [picked, setPicked] = useState<FoundrySite | null>(null);
   return (
     <Card className="mt-6">
       <CardHeader>
@@ -46,6 +59,35 @@ export function NewProjectForm() {
           </Button>
           {state?.error && <FieldError className="w-full">{state.error}</FieldError>}
         </form>
+        {sites?.ok && sites.organisations.length > 0 && (
+          <form
+            action={fAction}
+            className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3"
+            aria-label="New project from a Foundry site"
+          >
+            <span className="w-full text-xs text-muted-foreground">
+              Or start from a Foundry site (its organisation comes with it):
+            </span>
+            <FoundrySitePicker
+              organisations={sites.organisations}
+              value={picked}
+              onChange={setPicked}
+              taken={taken}
+            />
+            <input type="hidden" name="ref" value={picked?.ref ?? ""} />
+            <input type="hidden" name="name" value={picked?.name ?? ""} />
+            <Button
+              type="submit"
+              size="lg"
+              variant="outline"
+              disabled={fPending || !picked}
+              className="press h-9 px-4"
+            >
+              {picked && taken[picked.ref] ? "Open project" : "Create from Foundry"}
+            </Button>
+            {fState?.error && <FieldError className="w-full">{fState.error}</FieldError>}
+          </form>
+        )}
       </CardContent>
     </Card>
   );
