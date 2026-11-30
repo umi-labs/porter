@@ -17,7 +17,14 @@ import {
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { bearer, deviceAuthorization, genericOAuth, magicLink, organization } from "better-auth/plugins";
+import {
+  admin,
+  bearer,
+  deviceAuthorization,
+  genericOAuth,
+  magicLink,
+  organization,
+} from "better-auth/plugins";
 import type { BetterAuthPlugin } from "better-auth/types";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { type Mail, smtpMailer } from "./mail";
@@ -403,6 +410,9 @@ export function createAuth(
       }),
       deviceAuthorization({ validateClient: (id) => id === CLI_CLIENT_ID, verificationUri: "/device" }),
       bearer(),
+      // Only for its ban enforcement (a banned user gets no new session by any route). Its /admin/* endpoints
+      // stay inert: nobody has user.role "admin"; staff manage accounts through lib/accounts.ts.
+      admin(),
       staffDeviceApproval,
       ...(foundryOn
         ? [
