@@ -24,6 +24,7 @@ import {
   genericOAuth,
   magicLink,
   organization,
+  twoFactor,
 } from "better-auth/plugins";
 import type { BetterAuthPlugin } from "better-auth/types";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
@@ -86,7 +87,13 @@ async function mayGetMagicLink(db: Db, email: string) {
       .where(and(lower(user.email, email), eq(projectMember.role, "client")))
       .limit(1),
   ]);
-  return invited.length + client.length > 0;
+  // Two-factor guards password sign-in only; a magic link would skip the code, so those accounts get none.
+  const [twoFactorOn] = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(and(lower(user.email, email), eq(user.twoFactorEnabled, true)))
+    .limit(1);
+  return !twoFactorOn && invited.length + client.length > 0;
 }
 
 // The one staff org (org membership there = staff); shared with the worker's invite-staff script.
@@ -514,6 +521,8 @@ export function createAuth(
       // Only for its ban enforcement (a banned user gets no new session by any route). Its /admin/* endpoints
       // stay inert: nobody has user.role "admin"; staff manage accounts through lib/accounts.ts.
       admin(),
+      // Optional authenticator-app codes (and backup codes) for password sign-in.
+      twoFactor({ issuer: "Porter" }),
       staffDeviceApproval,
       staffEmailStaysStaff,
       ...(foundryOn

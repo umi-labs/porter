@@ -85,6 +85,13 @@
       "when": 1796039249908,
       "tag": "0011_admin_ban",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796041515982,
+      "tag": "0012_two_factor",
+      "breakpoints": true
     }
   ]
 }

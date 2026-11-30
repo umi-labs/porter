@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import {
   account,
   auditLog,
@@ -550,5 +551,81 @@ describe("account self-service", () => {
       headers: bearer(token),
     });
     expect(await audits("user.password", u.id)).toBe(1);
+  });
+});
+
+/** RFC 6238 code for an otpauth:// URI's base32 secret (what an authenticator app shows right now). */
+function totpNow(uri: string) {
+  const b32 = new URL(uri).searchParams.get("secret") ?? "";
+  let bits = "";
+  for (const c of b32.replace(/=+$/, "").toUpperCase())
+    bits += "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0");
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => Number.parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const h = createHmac("sha1", key).update(counter).digest();
+  const o = h[h.length - 1] & 15;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+describe("two-factor", () => {
+  const email = `twofa@${DOMAIN}`;
+  const password = "two-factor-pass-1";
+  let token = "";
+  beforeAll(async () => {
+    token = ((await googleSignIn(email)) as { token: string }).token;
+    const u = await userByEmail(email);
+    const now = new Date();
+    await conn.db.insert(account).values({
+      id: `cred-${u.id}`,
+      accountId: u.id,
+      providerId: "credential",
+      userId: u.id,
+      password: await (await auth.$context).password.hash(password),
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+  const cookieOf = (h: Headers) =>
+    (h.getSetCookie?.() ?? [h.get("set-cookie") ?? ""]).map((c) => c.split(";")[0]).join("; ");
+
+  test("turning it on needs the password", async () => {
+    await expect(
+      auth.api.enableTwoFactor({ body: { password: "wrong-password-9" }, headers: bearer(token) }),
+    ).rejects.toBeDefined();
+  });
+
+  test("once on, a password sign-in stops at the code step and a valid code completes it", async () => {
+    const enabled = await auth.api.enableTwoFactor({ body: { password }, headers: bearer(token) });
+    if (!("totpURI" in enabled)) throw new Error("expected a TOTP setup");
+    const { totpURI, backupCodes } = enabled;
+    expect(backupCodes.length).toBeGreaterThan(0);
+    await auth.api.verifyTOTP({ body: { code: totpNow(totpURI) }, headers: bearer(token) });
+    expect((await userByEmail(email)).twoFactorEnabled).toBe(true);
+
+    const signIn = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
+    expect(signIn.response).toMatchObject({ twoFactorRedirect: true });
+    const cookie = cookieOf(signIn.headers);
+    await expect(
+      auth.api.verifyTOTP({ body: { code: "000000" }, headers: new Headers({ cookie }) }),
+    ).rejects.toBeDefined();
+    const done = await auth.api.verifyTOTP({
+      body: { code: totpNow(totpURI) },
+      headers: new Headers({ cookie }),
+    });
+    expect(done).toMatchObject({ token: expect.any(String) });
+  });
+
+  test("no magic link for an account with two-factor on (it would skip the code)", async () => {
+    const u = await userByEmail(email);
+    // A client role is what makes someone eligible for magic links.
+    await conn.db
+      .insert(projectMember)
+      .values({ projectId, userId: u.id, role: "client" })
+      .onConflictDoNothing();
+    sent.length = 0;
+    await auth.api.signInMagicLink({ body: { email }, headers: new Headers() });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).toHaveLength(0);
   });
 });
