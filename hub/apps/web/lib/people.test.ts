@@ -13,6 +13,7 @@ import { freshDb } from "@porter-hub/db/test-helper";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Mail } from "./mail";
+import { invitePerson, listPeople } from "./people";
 import { addMember, inviteMail, listMembers, resendInvitations, staffActor } from "./projects";
 
 let fresh: Awaited<ReturnType<typeof freshDb>>;
@@ -125,5 +126,73 @@ describe("resend", () => {
     expect(m.text).toContain("Acme (client)");
     expect(m.text).toContain("Kirker (viewer)");
     expect(m.subject).toContain("2 projects");
+  });
+});
+
+describe("people", () => {
+  test("lists people with memberships, staff without projects, and invite-only emails", async () => {
+    const people = await listPeople(db, { id: "staff" });
+    const staff = people.find((p) => p.kind === "user" && p.email === "staff@x.test");
+    expect(staff).toMatchObject({ staff: true, memberships: [] });
+    const owner = people.find((p) => p.kind === "user" && p.email === "owner@x.test");
+    expect(owner).toMatchObject({
+      staff: true,
+      memberships: [{ slug: "acme", project: "Acme", role: "owner" }],
+    });
+    const late = people.find((p) => p.email === "late@x.test");
+    expect(late?.kind).toBe("invite");
+    expect(people[0].kind).toBe("invite");
+  });
+  test("service-key bots are not people", async () => {
+    const now = new Date();
+    await db.insert(user).values({
+      id: "bot",
+      name: "bot",
+      email: "bot@service.porter.invalid",
+      emailVerified: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    expect((await listPeople(db, { id: "staff" })).some((p) => p.email.endsWith("porter.invalid"))).toBe(
+      false,
+    );
+  });
+  test("invite to two projects makes two rows and one email; repeat skips both", async () => {
+    await db.insert(project).values({ orgId: "umi-org", name: "Kirker", slug: "kirker" });
+    const { sent, send } = capture();
+    const items = [
+      { slug: "acme", role: "client" as const },
+      { slug: "kirker", role: "viewer" as const },
+    ];
+    const r = await invitePerson(db, { id: "staff" }, "two@x.test", items, send);
+    expect(r.invited).toEqual(["acme", "kirker"]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toContain("2 projects");
+    const again = await invitePerson(db, { id: "staff" }, "two@x.test", items, send);
+    expect(again.skipped).toEqual(["acme", "kirker"]);
+    expect(sent).toHaveLength(1);
+  });
+  test("invite of an existing account adds memberships, no invite mail", async () => {
+    const { sent, send } = capture();
+    const r = await invitePerson(
+      db,
+      { id: "staff" },
+      "staff@x.test",
+      [{ slug: "kirker", role: "developer" }],
+      send,
+    );
+    expect(r.added).toEqual(["kirker"]);
+    expect(sent).toHaveLength(0);
+  });
+  test("email is trimmed and lowercased", async () => {
+    await invitePerson(db, { id: "staff" }, " New@X.test ", [{ slug: "acme", role: "client" }], null);
+    const rows = await db.select().from(projectInvitation).where(eq(projectInvitation.email, "new@x.test"));
+    expect(rows).toHaveLength(1);
+  });
+  test("non-staff is refused", async () => {
+    expect(await code(listPeople(db, { id: "outsider" }))).toBe(403);
+    expect(
+      await code(invitePerson(db, { id: "outsider" }, "z@x.test", [{ slug: "acme", role: "client" }], null)),
+    ).toBe(403);
   });
 });
