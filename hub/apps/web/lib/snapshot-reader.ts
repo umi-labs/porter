@@ -301,6 +301,23 @@ export function urlsPage(dir: string, page: number, f: UrlFilter = {}) {
   });
 }
 
+/** Every adapter route, unpaged, for the URL structure views (lib/url-tree.ts). */
+export function urlRows(dir: string) {
+  const adapter = adapterOf(dir);
+  return withDb(dir, (q) =>
+    q(
+      `SELECT json_extract(r.data, '$.url') AS url, json_extract(r.data, '$.http_status') AS status,
+         json_type(r.data, '$.target') = 'object' AS mapped
+       FROM items r WHERE ${R_ROUTES} ORDER BY lower(coalesce(json_extract(r.data, '$.url'), '')), r.id`,
+      adapter,
+    ).map((r) => ({
+      url: String(r.url ?? ""),
+      status: r.status == null ? null : Number(r.status),
+      mapped: Number(r.mapped) === 1,
+    })),
+  );
+}
+
 /** Names of the .html/.json files directly under reports/. This list is the only way a name reaches the filesystem. */
 export function listReports(dir: string) {
   try {
