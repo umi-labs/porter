@@ -19,7 +19,7 @@ someone on several projects has no single place to see what's happening across t
 ## Non-goals
 - No change to how invitations are stored or accepted: a multi-project invite is one `project_invitation` row
   per project; acceptance on first verified sign-in is unchanged.
-- No people with zero projects (staff aside), no person-level invitation table.
+- No person-level invitation table.
 - Project Settings → Members stays (owner shortcut); it only gains a Resend button.
 - No notifications/email digests for the overview.
 
@@ -74,15 +74,20 @@ considered: attention-only (less context), feed-only (noisy, problems get buried
   - Member row menu: Add to project…, Change role in <project> (one per membership), Remove from <project>,
     then (part B, destructive styling) Reset password, Deactivate / Reactivate, Delete.
   - Pending invitations: rows with an "Invited" badge; chips show invited projects + role; menu: Resend, Revoke.
-  - Staff with no project memberships still appear (they are people of the hub), with a "Staff" badge.
+  - **Every `user` row is listed** (builder check): staff get a "Staff" badge; anyone with no memberships shows
+    "No projects", so ex-clients and ex-staff can still be deactivated or deleted. Service-key bots
+    (`@service.porter.invalid`) are excluded.
 - **Invite person** (Sheet): email, then every non-archived project with a checkbox + role select (default
   `client`). Creates one invitation per ticked project, skipping projects where the email is already a member
   or already invited; sends **one** email listing every project + role. If the email already belongs to an
   account, it adds memberships directly (`addMember`) instead of inviting, and sends no invite mail.
+  `createInvitation` throws 409 on an existing member / unexpired pending invite, so the batch pre-checks (or
+  catches 409) per project; "already invited" means an unexpired, unaccepted row (same rule as `createInvitation`).
   "Add to project…" opens the same Sheet with the email fixed.
-- **Resend** (People + project Settings): sets `expires_at` = now + 7 days on that person's pending, unexpired-or-
-  expired, unaccepted invitations (People: all their projects; project Settings: that one) and resends the email.
-  Audited `invitation.resend`.
+- **Resend** (People + project Settings): per project, refreshes only the **newest** unaccepted invitation for that
+  email (`expires_at` = now + 7 days) and deletes older unaccepted rows for the same project+email, so no
+  duplicates come back. People: all their projects; project Settings: that one. One email. Audited
+  `invitation.resend`.
 - **Service** `lib/people.ts`: `listPeople(db, actor)`, `invitePerson(db, actor, email, [{slug, role}], send)`,
   `resendInvitations(db, actor, email, slug?, send)`. Each starts with a staff check (403 → page 404). Reuses
   `createInvitation(…, send = null)` / `addMember` / `setRole` / `removeMember` so the batch sends one mail.
@@ -92,7 +97,10 @@ considered: attention-only (less context), feed-only (noisy, problems get buried
 - Server actions in `app/(app)/settings/people/actions.ts`, mirroring `p/[slug]/settings/actions.ts`.
 
 ### B. Account actions (People row menu, staff only)
-- **Reset password**: shown only when the user has a credential (password) account. Uses Better Auth's built-in
+- **Reset password**: shown only when the user has a credential (password) account. Better Auth's reset
+  *creates* a credential account if none exists, and `sendResetPassword` opens the public
+  `/request-password-reset` endpoint, so a `before` hook on `/request-password-reset` silently does nothing
+  (same response) unless that email's user already has a `credential` account. No one gains a password this way. Uses Better Auth's built-in
   password reset: configure `emailAndPassword.sendResetPassword` to mail the link; add `/reset-password` page
   (token from query, new password ≥ 12 chars, same as sign-up). Staff action triggers the reset email for that
   user (`auth.api.requestPasswordReset`).
@@ -101,8 +109,12 @@ considered: attention-only (less context), feed-only (noisy, problems get buried
 - **Delete**: Sheet asking to type the email to confirm; deletes the `user` row (memberships, sessions, accounts
   cascade). Note shown for staff-domain emails: "They'll get a new account if they sign in with Google again;
   deactivate instead."
+- Last owner (builder check, my call): allowed, because staff can fix ownership from People, but the confirm
+  lists projects that would be left with no active owner.
 - Guardrails: no action on yourself; every action audited (`user.deactivate`, `user.reactivate`, `user.delete`,
   `user.password_reset`) with `project_id = null`.
+- Audit entries with no project: `audit()` in `lib/projects.ts` takes a project id string; widen it to accept
+  `null` (column is nullable).
 - Schema: add `admin()` to both `packages/db/auth.ts` and `apps/web/lib/auth.ts`, regenerate `auth-schema.ts`,
   add a Drizzle migration. Existing users get `banned = false`.
 - Device-code / bearer (CLI) sessions are also deleted on deactivate, so the CLI is cut off too.
@@ -126,11 +138,13 @@ considered: attention-only (less context), feed-only (noisy, problems get buried
 ### D. Self-service account (`/account`)
 Today `/account` lists sign-in ways read-only (`lib/account.ts` `signInWays`) and says "sign out and sign in with
 it" to link. Change it to, all via Better Auth's own client APIs:
+- In practice linking is **staff only**: GitHub (`githubStaffUser`) and Foundry (`mapProfileToUser`) refuse
+  non-staff-domain emails, so clients see no Link buttons (only show providers they could link).
 - **Link**: a "Link" button on each not-linked provider: GitHub via `authClient.linkSocial({ provider: "github" })`,
   Foundry via `authClient.oAuth2.link({ providerId: "foundry" })` (genericOAuth). Callback returns to `/account`.
   The provider's email must match the user's email (Better Auth default; do **not** set `allowDifferentEmails`),
-  which keeps the existing staff rule (verified `@STAFF_EMAIL_DOMAIN` email). Enable
-  `account.accountLinking` with `trustedProviders` only if Better Auth requires it for signed-in linking.
+  which keeps the existing staff rule (verified `@STAFF_EMAIL_DOMAIN` email). No `trustedProviders` needed:
+  all three report `emailVerified: true`.
   Google linking: same button if Google is on (staff only in practice).
 - **Unlink**: per linked provider, `authClient.unlinkAccount`; Better Auth refuses removing the last way in.
   Magic link isn't an account row and always remains for clients, so builder's call whether the last-row rule
@@ -139,8 +153,9 @@ it" to link. Change it to, all via Better Auth's own client APIs:
 - **Password**: shown only with a `credential` account: current + new (≥ 12) → `authClient.changePassword` with
   `revokeOtherSessions: true`. People without a password don't get "set a password" (non-goal; staff use
   Google/GitHub, clients magic links).
-- **Email**: enable `user.changeEmail` with a verification mail to the **new** address (`sendChangeEmailVerification`
-  via `smtpMailer`); the change applies only after that link is clicked. My call: staff (`@STAFF_EMAIL_DOMAIN`)
+- **Email**: enable `user.changeEmail`. In 1.7.21 the mail to the **new** address goes through
+  `emailVerification.sendVerificationEmail`; branch on `ctx.path`/the url so it reads "Confirm your new Porter
+  email" instead of the sign-up wording; the change applies only after that link is clicked. My call: staff (`@STAFF_EMAIL_DOMAIN`)
   can only change to another `@STAFF_EMAIL_DOMAIN` address (enforced server-side in a `before` hook on
   `/change-email`), so nobody can leave staff by changing email. Pending project invitations stay keyed to the old
   email (memberships are by user id, so existing access is unaffected).
