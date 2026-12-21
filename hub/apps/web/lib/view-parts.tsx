@@ -365,14 +365,13 @@ export function Overview({
       </div>
 
       {fresh ? (
-        <>
+        (runs ?? (
           <Empty title="Not run yet">
             {plain
               ? "Your Umi team hasn’t run this project yet."
-              : "Run all stages below. The result shows here when the run finishes."}
+              : "Results show here once someone runs it on the hub."}
           </Empty>
-          {runs}
-        </>
+        ))
       ) : (
         <>
           {o.views && statusBanner(o.views, o.writes, sev("error"), n, plain)}

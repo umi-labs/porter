@@ -40,9 +40,12 @@ export function RunLive({
   canRun,
   canSecrets,
   secrets,
+  renderedAt,
 }: {
   slug: string;
   initial: RunJson;
+  /** The server's clock when it rendered the page, so the first client render shows the same elapsed time. */
+  renderedAt: number;
   canRun: boolean;
   canSecrets: boolean;
   /** Run secrets the latest porter.toml names, with whether each is set. */
@@ -52,7 +55,7 @@ export function RunLive({
   const [run, setRun] = useState(initial);
   const digest = useRef(new RunDigest()).current;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(renderedAt);
   const [error, setError] = useState<string | null>(null);
   const [lost, setLost] = useState(false);
   const [onlyProblems, setOnlyProblems] = useState(false);
@@ -209,7 +212,9 @@ export function RunLive({
     if (look.state === "errors")
       return {
         tone: "err",
-        title: `Finished with ${num(errorGroups.reduce((a, g) => a + g.count, 0))} errors${errorGroups.length ? ` of ${errorGroups.length} kind${errorGroups.length === 1 ? "" : "s"}` : ""}.`,
+        title: errorGroups.length
+          ? `Finished with ${num(errorGroups.reduce((a, g) => a + g.count, 0))} errors of ${errorGroups.length} kind${errorGroups.length === 1 ? "" : "s"}.`
+          : "Finished with error issues.",
         body: `They’re grouped below, biggest first. Fix the cause (the source, the mapping or Setup), then run again.${resultV != null ? ` The result was saved as v${resultV}.` : ""}`,
         actions: issuesLink("?severity=error", "Open errors in Issues"),
       };
@@ -297,7 +302,7 @@ export function RunLive({
             )}
             {startedAt != null &&
               ` · ${over ? "took" : "running for"} ${fmtDuration((over ? (ms(run.finished_at) ?? now) : now) - startedAt)}`}
-            {run.exit_code != null && <span className="font-mono text-xs"> · exit {run.exit_code}</span>}
+            {run.exit_code != null && ` · exit code ${run.exit_code}`}
             {run.cancel_requested && !over && " · cancelling…"}
           </>
         }
@@ -355,7 +360,11 @@ export function RunLive({
           <CardTitle className="text-base font-semibold">Stages</CardTitle>
           <CardDescription className="text-sm">
             {over ? (
-              "Counts are per item; errors are issues porter opened."
+              digest.events === 0 ? (
+                "Loading the run’s events…"
+              ) : (
+                "Counts are per item; errors are issues porter opened."
+              )
             ) : (
               <span className={cn(quietFor > QUIET_MS && "text-warn")}>
                 {digest.events === 0
@@ -524,8 +533,14 @@ function GroupRow({ g, slug, linkable }: { g: IssueGroup; slug: string; linkable
           <SeverityTag severity={g.severity} />
           <code className="truncate text-xs max-sm:hidden">{g.kind}</code>
           <span className="min-w-0 break-words">{g.template}</span>
-          <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-semibold tabular-nums">
-            ×{g.count.toLocaleString("en-GB")}
+          <span className="flex items-center gap-1">
+            <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-semibold tabular-nums">
+              ×{g.count.toLocaleString("en-GB")}
+            </span>
+            <ChevronRightIcon
+              aria-hidden="true"
+              className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90"
+            />
           </span>
         </summary>
         <div className="flex flex-col gap-1.5 pb-3 pl-[6.25rem] text-xs text-muted-foreground max-sm:pl-0">

@@ -36,6 +36,7 @@ export default async function RunPage({ params }: { params: Promise<{ slug: stri
       <RunLive
         slug={slug}
         initial={run}
+        renderedAt={Date.now()}
         canRun={roleCan(role, "run")}
         canSecrets={canSecrets}
         secrets={roleCan(role, "run") ? await neededSecrets(db, project.id, toml) : []}

@@ -1,6 +1,7 @@
 import { getDb } from "@porter-hub/db";
 import { ProjectFrame } from "@/components/porter/app-frame";
 import { PageTitle } from "@/components/porter/frame";
+import { fmtAgo } from "@/lib/format";
 import { requireUser } from "@/lib/session";
 import { getSetup } from "@/lib/setup";
 import { orStatus, Section } from "@/lib/view-parts";
@@ -24,9 +25,21 @@ export default async function SetupPage({ params }: { params: Promise<{ slug: st
       <PageTitle
         title="Setup"
         sub={
-          s.version
-            ? `Where the content comes from and where it goes. Saving writes porter.toml as v${s.version + 1}; v${s.version} stays as it was.`
-            : "Where the content comes from and where it goes. Saving writes the project’s porter.toml as its first version, ready to run."
+          s.version ? (
+            <>
+              Where the content comes from and where it goes. Saving writes porter.toml as v{s.version + 1}; v
+              {s.version} stays as it was.
+              {s.versionNote && (
+                <span className="block">
+                  Latest: v{s.version}
+                  {s.versionNote.message ? `, ${s.versionNote.message}` : ""},{" "}
+                  {fmtAgo(s.versionNote.createdAt)}.
+                </span>
+              )}
+            </>
+          ) : (
+            "Where the content comes from and where it goes. Saving writes the project’s porter.toml as its first version, ready to run."
+          )
         }
       />
       <Section
@@ -34,6 +47,8 @@ export default async function SetupPage({ params }: { params: Promise<{ slug: st
         aside="The form re-writes porter.toml. Mapping, tidy rules and settings it doesn’t show are kept; comments and formatting are not. To keep them, edit porter.toml directly below."
       >
         <SetupForm
+          // A new version (from either form) re-reads the form's values.
+          key={s.version ?? 0}
           slug={slug}
           current={s.current}
           uploads={s.uploads}
@@ -46,15 +61,17 @@ export default async function SetupPage({ params }: { params: Promise<{ slug: st
           version={s.version}
         />
       </Section>
-      {s.toml != null && (
-        <Section
-          id="toml"
-          title="porter.toml"
-          aside={`v${s.version}'s porter.toml as text, for settings the form doesn’t cover (mapping, tidy rules, extra connector options).`}
-        >
-          <RawTomlForm slug={slug} toml={s.toml} version={s.version} />
-        </Section>
-      )}
+      <Section
+        id="toml"
+        title="porter.toml"
+        aside={
+          s.toml != null
+            ? `v${s.version}'s porter.toml as text, for settings the form doesn’t cover (mapping, tidy rules, extra connector options).`
+            : "Or paste a hand-written porter.toml instead of using the form."
+        }
+      >
+        <RawTomlForm slug={slug} toml={s.toml ?? ""} version={s.version} />
+      </Section>
     </ProjectFrame>
   );
 }

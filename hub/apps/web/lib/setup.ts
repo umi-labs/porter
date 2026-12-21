@@ -115,6 +115,7 @@ export async function getSetup(db: Db, actor: Actor, slug: string) {
     // Comments and layout don't survive the form's re-write of porter.toml; the page warns first.
     hasComments: !!toml && /^\s*#/m.test(toml),
     version: v?.number ?? null,
+    versionNote: v ? { message: v.message, createdAt: v.createdAt } : null,
     uploads,
     tokenEnv: names.token,
     keyEnv: names.key,
@@ -200,9 +201,11 @@ const MAX_TOML = 1024 * 1024;
  * Saves `text` as the project's porter.toml, exactly as typed (comments and layout kept), as a new version. It
  * must parse as TOML; porter checks the rest when it runs.
  */
-export async function saveRawToml(db: Db, actor: Actor, slug: string, text: unknown) {
+export async function saveRawToml(db: Db, actor: Actor, slug: string, input: unknown) {
   const { project: p } = await access(db, actor, slug, "push");
-  if (typeof text !== "string" || !text.trim()) throw new HttpError(400, "porter.toml can't be empty");
+  if (typeof input !== "string" || !input.trim()) throw new HttpError(400, "porter.toml can't be empty");
+  // Form posts turn a textarea's newlines into CRLF; porter.toml keeps LF.
+  const text = input.replace(/\r\n?/g, "\n");
   if (text.length > MAX_TOML) throw new HttpError(400, "porter.toml is over 1 MB");
   const problem = tomlProblem(text);
   if (problem) throw new HttpError(400, `Not valid TOML: ${problem}`);

@@ -50,7 +50,6 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
         slug,
         hasVersion: !!snap,
         everRan: !!snap && existsSync(join(snap.dir, "project.db")),
-        canPush: roleCan(role, "push"),
         canRun,
         canSecrets: roleCan(role, "manage_secrets"),
         missing: secrets.filter((x) => !x.set && !x.optional).map((x) => x.name),
@@ -58,54 +57,73 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
         canShare,
         liveShares,
       });
-  const runsCard = runs ? (
-    <Section
-      id="runs"
-      title="Runs on the hub"
-      aside="Each run uses the latest version and saves its result as a new one."
-    >
-      {snap && canRun && (
-        <RunForm slug={slug} host={host} secrets={secrets} canSecrets={roleCan(role, "manage_secrets")} />
-      )}
-      {runs.length ? (
-        <DataTable head={["Started", "Stages", "Version", "State"]}>
-          {runs.map((r) => {
-            const look = runLook(r);
-            return (
-              <TableRow key={r.id}>
-                <TableCell>
-                  <Link
-                    href={`/p/${slug}/runs/${r.id}`}
-                    className="inline-flex min-h-11 items-center font-medium text-primary hover:underline"
-                  >
-                    {r.created_at.toISOString().slice(0, 16).replace("T", " ")}
-                  </Link>
-                </TableCell>
-                <TableCell>
-                  {r.stages === "all" ? "all" : r.stages.join(", ")}
-                  {r.apply ? " (apply)" : ""}
-                </TableCell>
-                <TableCell>
-                  v{r.base_version}
-                  {r.result_version != null ? ` → v${r.result_version}` : ""}
-                </TableCell>
-                <TableCell>
-                  {look.state ? <Chip state={look.state} label={look.label} /> : look.label}
-                  {r.exit_code != null && (
-                    <span className="ml-2 text-xs text-muted-foreground">exit {r.exit_code}</span>
-                  )}
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </DataTable>
-      ) : (
-        <p className="m-0 text-muted-foreground">
-          {snap ? "No runs yet. Start one above." : "Runs start once the project has a version."}
-        </p>
-      )}
-    </Section>
-  ) : null;
+  const activeRun = runs?.find((r) => r.state === "queued" || r.state === "running");
+  const runsCard =
+    runs && snap ? (
+      <Section
+        id="runs"
+        title="Runs on the hub"
+        aside="Each run uses the latest version and saves its result as a new one."
+      >
+        {canRun &&
+          (activeRun ? (
+            // One run at a time per project; the form would only get a 409.
+            <Banner
+              tone="info"
+              title={activeRun.state === "queued" ? "A run is queued" : "A run is in progress"}
+              aside={
+                <Link
+                  href={`/p/${slug}/runs/${activeRun.id}`}
+                  className={cn(buttonVariants({ variant: "outline", size: "sm" }), "press")}
+                >
+                  Watch it
+                </Link>
+              }
+            >
+              You can start another once it finishes or is cancelled.
+            </Banner>
+          ) : (
+            <RunForm slug={slug} host={host} secrets={secrets} canSecrets={roleCan(role, "manage_secrets")} />
+          ))}
+        {runs.length ? (
+          <DataTable head={["Started", "Stages", "Version", "State"]}>
+            {runs.map((r) => {
+              const look = runLook(r);
+              return (
+                <TableRow key={r.id}>
+                  <TableCell>
+                    <Link
+                      href={`/p/${slug}/runs/${r.id}`}
+                      className="inline-flex min-h-11 items-center font-medium text-primary hover:underline"
+                    >
+                      {r.created_at.toISOString().slice(0, 16).replace("T", " ")}
+                    </Link>
+                  </TableCell>
+                  <TableCell>
+                    {r.stages === "all" ? "all" : r.stages.join(", ")}
+                    {r.apply ? " (apply)" : ""}
+                  </TableCell>
+                  <TableCell>
+                    v{r.base_version}
+                    {r.result_version != null ? ` → v${r.result_version}` : ""}
+                  </TableCell>
+                  <TableCell>
+                    {look.state ? <Chip state={look.state} label={look.label} /> : look.label}
+                    {r.exit_code != null && (
+                      <span className="ml-2 text-xs text-muted-foreground">exit {r.exit_code}</span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </DataTable>
+        ) : (
+          <p className="m-0 text-muted-foreground">
+            {snap ? "No runs yet. Start one above." : "Runs start once the project has a version."}
+          </p>
+        )}
+      </Section>
+    ) : null;
   return (
     <ProjectFrame project={project} role={role} user={user} active="Overview" version={snap?.version.number}>
       <PageTitle
@@ -136,10 +154,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
           runs={runsCard}
         />
       ) : (
-        <>
-          <NoSnapshot plain={client} setupHref={roleCan(role, "push") ? `/p/${slug}/setup` : undefined} />
-          {runsCard}
-        </>
+        <NoSnapshot plain={client} setupHref={roleCan(role, "push") ? `/p/${slug}/setup` : undefined} />
       )}
     </ProjectFrame>
   );
@@ -161,7 +176,6 @@ function nextStep(x: {
   slug: string;
   hasVersion: boolean;
   everRan: boolean;
-  canPush: boolean;
   canRun: boolean;
   canSecrets: boolean;
   missing: string[];
@@ -170,14 +184,8 @@ function nextStep(x: {
   liveShares: number;
 }): Step | null {
   const p = `/p/${x.slug}`;
-  if (!x.hasVersion)
-    return x.canPush
-      ? {
-          title: "Next: set up the source",
-          body: "Pick where the content comes from and the Payload destination. Or push from porter on your machine (porter hub push).",
-          action: stepLink(`${p}/setup`, "Set up the source"),
-        }
-      : null;
+  // No version yet: the empty state below already says to set up or push.
+  if (!x.hasVersion) return null;
   if (x.missing.length && x.canRun)
     return {
       tone: "warn",

@@ -226,7 +226,8 @@ describe("setup on the hub", () => {
     const hand = `# hand-written\n[source]\nadapter = "sanity"\n[[connectors]]\nkind = "sanity-api"\nproject_id = "abc"\ndataset = "production"\ntoken_env = "MY_SANITY_TOKEN"\n[destination]\nadapter = "payload"\nurl = "https://cms.example.com"\napi_key_env = "PORTER_PAYLOAD_API_KEY"\n`;
     expect(await status(saveRawToml(conn.db, as("viewer"), "acme", hand))).toBe(403);
     expect(await status(saveRawToml(conn.db, as("dev"), "acme", "[oops"))).toBe(400);
-    await saveRawToml(conn.db, as("dev"), "acme", hand);
+    // As a browser posts a textarea: CRLF line ends, stored as LF.
+    await saveRawToml(conn.db, as("dev"), "acme", hand.replaceAll("\n", "\r\n"));
     const dir = await versionDir(await latest());
     expect(readFileSync(join(dir, "porter.toml"), "utf8")).toBe(hand);
     const s = await getSetup(conn.db, as("dev"), "acme");
