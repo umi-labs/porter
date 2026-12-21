@@ -35,7 +35,14 @@ pub enum Pulled {
     Refused(String),
 }
 
-pub async fn pull(ctx: &Ctx, hub: &Hub, version: Option<u64>, force: bool) -> Result<Pulled> {
+/// `no_media`: skip the media downloads; they are recorded in the sync file instead.
+pub async fn pull(
+    ctx: &Ctx,
+    hub: &Hub,
+    version: Option<u64>,
+    force: bool,
+    no_media: bool,
+) -> Result<Pulled> {
     let dir = &ctx.dir;
     check_leftovers(dir)?;
     // Extract and the db checks don't yield, so the caller's Ctrl-C `select!` can't see a
@@ -112,9 +119,6 @@ pub async fn pull(ctx: &Ctx, hub: &Hub, version: Option<u64>, force: bool) -> Re
         bail!("{why}");
     }
     swap(dir, &unpacked)?;
-    // Recorded now, so a failed media download below doesn't leave a stale sync file.
-    let db = copy_db(dir, &work.0.join(DB_FILE))?;
-    SyncState::write(dir, hub, n, db, sha256_file(&dir.join("porter.toml"))?)?;
 
     let hashes: Vec<String> = v
         .get("media_hashes")
@@ -125,10 +129,27 @@ pub async fn pull(ctx: &Ctx, hub: &Hub, version: Option<u64>, force: bool) -> Re
                 .collect()
         })
         .unwrap_or_default();
-    let need: Vec<&String> = hashes
-        .iter()
+    let need: Vec<String> = hashes
+        .into_iter()
         .filter(|h| is_hash(h) && !media_path(dir, h).exists())
         .collect();
+    // Recorded now with every missing media as not pulled, so a skipped or failed media
+    // download below leaves an accurate sync file.
+    let db = copy_db(dir, &work.0.join(DB_FILE))?;
+    let toml = sha256_file(&dir.join("porter.toml"))?;
+    SyncState::write(dir, hub, n, db.clone(), toml.clone(), need.clone())?;
+    if no_media {
+        let skipped = need.len();
+        if ctx.json {
+            print_json(&json!({"v": 1, "event": "hub-pulled", "version": n,
+                "media_downloaded": 0, "media_skipped": skipped}));
+        } else {
+            eprintln!(
+                "pulled v{n} ({skipped} media not downloaded; run `porter hub pull` to fetch them)"
+            );
+        }
+        return Ok(Pulled::Done);
+    }
     let total = need.len() as u64;
     let mut done = 0u64;
     for batch in need.chunks(1000) {
@@ -165,6 +186,8 @@ pub async fn pull(ctx: &Ctx, hub: &Hub, version: Option<u64>, force: bool) -> Re
             progress(ctx.json, "media", done, total);
         }
     }
+    // Everything the hub could serve is on disk now (it warned about any it couldn't).
+    SyncState::write(dir, hub, n, db, toml, Vec::new())?;
     if ctx.json {
         print_json(&json!({"v": 1, "event": "hub-pulled", "version": n, "media_downloaded": done}));
     } else {

@@ -17,6 +17,7 @@ pub async fn run(
     stages: Vec<String>,
     apply: bool,
     confirm_host: Option<String>,
+    no_media: bool,
 ) -> Result<i32> {
     let confirm_host = match (apply, confirm_host) {
         (true, None) if ctx.interactive && std::io::stdin().is_terminal() => {
@@ -83,7 +84,7 @@ pub async fn run(
         // Ctrl-C still works here (our SIGINT handler replaced the default). The pull's
         // swap has no await inside, so it can't be cut off halfway.
         let pulled = tokio::select! {
-            r = pull(ctx, hub, Some(n), false) => r,
+            r = pull(ctx, hub, Some(n), false, no_media) => r,
             _ = tokio::signal::ctrl_c() => {
                 eprintln!("interrupted; the result v{n} was not pulled: run `porter hub pull --version {n}`");
                 return Ok(3);

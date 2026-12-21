@@ -82,6 +82,10 @@ pub enum HubCmd {
         /// Overwrite local changes
         #[arg(long)]
         force: bool,
+        /// Skip the media downloads; a later `porter hub pull` fetches them, and a local
+        /// load refuses until then
+        #[arg(long)]
+        no_media: bool,
     },
     /// Run stages on the hub, stream the events, then pull the result
     Run {
@@ -93,6 +97,9 @@ pub enum HubCmd {
         /// The destination host, typed out to confirm --apply
         #[arg(long)]
         confirm_host: Option<String>,
+        /// Pull the result without its media (they stay on the hub; see `pull --no-media`)
+        #[arg(long)]
+        no_media: bool,
     },
     /// List client uploads, or `get <id>` to download one
     Uploads {
@@ -168,11 +175,15 @@ pub async fn dispatch(ctx: Ctx, args: HubArgs) -> Result<i32> {
         HubCmd::Push { message, force } => {
             push::run(&ctx, &Hub::new(origin()?, slug()?)?, message, force).await
         }
-        HubCmd::Pull { version, force } => {
+        HubCmd::Pull {
+            version,
+            force,
+            no_media,
+        } => {
             let hub = Hub::new(origin()?, slug()?)?;
             // Ctrl-C exits 3. The swap has no await inside, so it is never cut off halfway.
             let pulled = tokio::select! {
-                r = pull::pull(&ctx, &hub, version, force) => r?,
+                r = pull::pull(&ctx, &hub, version, force, no_media) => r?,
                 _ = tokio::signal::ctrl_c() => {
                     eprintln!("interrupted; run `porter hub pull` again to finish");
                     return Ok(3);
@@ -191,6 +202,7 @@ pub async fn dispatch(ctx: Ctx, args: HubArgs) -> Result<i32> {
             stages,
             apply,
             confirm_host,
+            no_media,
         } => {
             run::run(
                 &ctx,
@@ -198,6 +210,7 @@ pub async fn dispatch(ctx: Ctx, args: HubArgs) -> Result<i32> {
                 stages,
                 apply,
                 confirm_host,
+                no_media,
             )
             .await
         }
@@ -453,6 +466,10 @@ pub struct SyncState {
     pub version: u64,
     pub project_db_sha256: Option<String>,
     pub porter_toml_sha256: Option<String>,
+    /// Media of the synced version that were never downloaded (`pull --no-media`, or a
+    /// pull that stopped partway). Push still lists them, so they don't read as deleted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media_not_pulled: Vec<String>,
 }
 
 impl SyncState {
@@ -463,13 +480,15 @@ impl SyncState {
         (s.hub == hub.origin_str() && s.project == hub.slug).then_some(s)
     }
 
-    /// `db` is `db_hash` of the synced database; `toml` the sha256 of the synced porter.toml.
+    /// `db` is `db_hash` of the synced database; `toml` the sha256 of the synced porter.toml;
+    /// `not_pulled` the version's media that aren't on disk.
     pub fn write(
         dir: &Path,
         hub: &Hub,
         version: u64,
         db: Option<String>,
         toml: Option<String>,
+        not_pulled: Vec<String>,
     ) -> Result<()> {
         let s = SyncState {
             hub: hub.origin_str(),
@@ -477,10 +496,32 @@ impl SyncState {
             version,
             project_db_sha256: db,
             porter_toml_sha256: toml,
+            media_not_pulled: not_pulled,
         };
         let text = serde_json::to_string_pretty(&s)? + "\n";
         porter_engine::mapping::edit::write_atomic(&dir.join(SYNC_FILE), &text)
     }
+}
+
+/// The synced version's media still not on disk, whichever hub the sync file is for.
+pub fn media_not_pulled(dir: &Path) -> Vec<String> {
+    let sync: Option<SyncState> = std::fs::read_to_string(dir.join(SYNC_FILE))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    sync.map(|s| s.media_not_pulled)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| is_hash(h) && !media_path(dir, h).exists())
+        .collect()
+}
+
+/// Refuses a local stage that reads media files while some were never pulled.
+pub fn check_media_pulled(dir: &Path) -> Result<()> {
+    let n = media_not_pulled(dir).len();
+    if n > 0 {
+        bail!("{n} media not downloaded; run `porter hub pull` to fetch them");
+    }
+    Ok(())
 }
 
 pub const DB_FILE: &str = "project.db";

@@ -228,6 +228,22 @@ Focus the Stages panel, move to a stage and press `space` to run it; `R` runs an
 
 **Status.** The TUI is tested against a real project (an end-to-end test drives `analyse` on the WXR fixture) and against a fake terminal, but its author has not yet exercised it in a real terminal. Please report rough edges.
 
+## Porter hub
+
+`porter hub push` uploads the project and any media the hub lacks as a new version; `porter hub pull` downloads a version and its missing media; `porter hub run <stages>` runs stages on the hub, streams their events, then pulls the result.
+
+**Leaving media on the hub.** Media can be large (gigabytes of images). A load run on the hub uploads them from the hub straight to the destination, so they never need to be on your machine:
+
+```bash
+porter hub push                                # the project, without media you don't have
+porter hub run all --no-media                  # extract (media download to the hub) through a dry-run load
+porter hub run load --apply --confirm-host cms.example.com --no-media
+```
+
+Pass `--no-media` on every run: each one ends with a pull, and without the flag that pull downloads the media.
+
+`--no-media` (on `porter hub run` and `porter hub pull`) pulls the version's project.db, reports and issues but skips the media downloads, and records the skipped ones in `.porter-hub.json`. Until they are fetched, a local `porter load` or `porter run` refuses with "N media not downloaded; run `porter hub pull` to fetch them". A later plain `porter hub pull` downloads them. `porter hub push` still lists them, so the new version keeps them and nothing is uploaded or dropped for them. There is no porter.toml setting for this; pass the flag each time.
+
 ## Scripts and CI
 
 ```bash

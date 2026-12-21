@@ -1178,6 +1178,194 @@ async fn pull_refuses_top_level_names_differing_only_by_case() {
     );
 }
 
+/// `porter <args>` in `dir`, with no hub flags; returns (exit code, stderr).
+async fn local(dir: &Path, args: &[&str]) -> (i32, String) {
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_porter"));
+    c.arg("--project").arg(dir).args(args);
+    c.stdin(std::process::Stdio::null());
+    let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn sync_file(dir: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(dir.join(".porter-hub.json")).unwrap()).unwrap()
+}
+
+fn media_file(dir: &Path, h: &str) -> std::path::PathBuf {
+    dir.join("media").join(&h[0..2]).join(&h[2..4]).join(h)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pull_no_media_skips_media_until_a_later_pull() {
+    let (hub, s3) = (MockServer::start().await, MockServer::start().await);
+    let snap = tar_zst(&[
+        ("porter.toml", b"[project]\nname = \"p\"\n"),
+        ("project.db", &db_bytes()),
+    ]);
+    serve_version(&hub, &s3, 7, &snap, &[b"img", b"pic"]).await;
+    let d = tempfile::tempdir().unwrap();
+    let (code, out, err) = run(
+        d.path(),
+        &hub,
+        &[
+            "--json",
+            "hub",
+            "pull",
+            "--version",
+            "7",
+            "--force",
+            "--no-media",
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "{err}");
+    let ev: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+    assert_eq!(ev["event"], "hub-pulled");
+    assert_eq!(ev["media_downloaded"], 0);
+    assert_eq!(ev["media_skipped"], 2);
+    let s3_paths: Vec<String> = s3
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(s3_paths, ["/snap/7"], "only the snapshot");
+    let hub_reqs = hub.received_requests().await.unwrap();
+    assert!(!hub_reqs.iter().any(|r| r.url.path() == api("media/urls")));
+    let (img, pic) = (sha(b"img"), sha(b"pic"));
+    assert!(!media_file(d.path(), &img).exists());
+    assert_eq!(sync_file(d.path())["media_not_pulled"], json!([img, pic]));
+
+    // A local load refuses rather than reading the media as missing.
+    let (code, err) = local(d.path(), &["load"]).await;
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("2 media not downloaded; run `porter hub pull` to fetch them"),
+        "{err}"
+    );
+
+    // A plain pull (no --force: nothing changed locally) fetches them.
+    let (code, _, err) = run(d.path(), &hub, &["hub", "pull", "--version", "7"]).await;
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(std::fs::read(media_file(d.path(), &img)).unwrap(), b"img");
+    assert_eq!(std::fs::read(media_file(d.path(), &pic)).unwrap(), b"pic");
+    assert!(sync_file(d.path()).get("media_not_pulled").is_none());
+    let (_, err) = local(d.path(), &["load"]).await;
+    assert!(!err.contains("not downloaded"), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn push_after_a_no_media_pull_keeps_the_media_and_uploads_none() {
+    let (hub, s3) = (MockServer::start().await, MockServer::start().await);
+    let snap = tar_zst(&[
+        ("porter.toml", b"[project]\nname = \"p\"\n"),
+        ("project.db", &db_bytes()),
+    ]);
+    serve_version(&hub, &s3, 7, &snap, &[b"img"]).await;
+    let d = tempfile::tempdir().unwrap();
+    let (code, _, err) = run(
+        d.path(),
+        &hub,
+        &["hub", "pull", "--version", "7", "--force", "--no-media"],
+    )
+    .await;
+    assert_eq!(code, 0, "{err}");
+    // One local media file the hub lacks, next to the one never downloaded.
+    let local_h = project(d.path(), &[b"new"]).remove(0);
+    let img = sha(b"img");
+    Mock::given(method("POST"))
+        .and(path(api("versions/init")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "upload_id": "11111111-1111-1111-1111-111111111111", "missing": [local_h],
+            "snapshot_put_url": format!("{}/snap-put", s3.uri()),
+        })))
+        .mount(&hub)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(api(
+            "versions/uploads/11111111-1111-1111-1111-111111111111/media-urls",
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"urls": {local_h.as_str(): format!("{}/put/{local_h}", s3.uri())}}),
+        ))
+        .mount(&hub)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(api("versions/commit")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"number": 8})))
+        .mount(&hub)
+        .await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&s3)
+        .await;
+    let (code, _, err) = run(d.path(), &hub, &["hub", "push", "--force"]).await;
+    assert_eq!(code, 0, "{err}");
+    let reqs = hub.received_requests().await.unwrap();
+    let init = &bodies(&reqs, "versions/init")[0];
+    let mut want = vec![img.clone(), local_h.clone()];
+    want.sort();
+    assert_eq!(
+        init["media_hashes"],
+        json!(want),
+        "nothing reads as deleted"
+    );
+    let puts: Vec<String> = s3
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.method.as_str() == "PUT")
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(puts, ["/snap-put".to_string(), format!("/put/{local_h}")]);
+    let sync = sync_file(d.path());
+    assert_eq!(sync["version"], 8);
+    assert_eq!(sync["media_not_pulled"], json!([img]), "still to fetch");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn push_refuses_when_the_hub_lacks_media_that_was_never_pulled() {
+    let (hub, s3) = (MockServer::start().await, MockServer::start().await);
+    let snap = tar_zst(&[("porter.toml", b"[project]\nname = \"p\"\n")]);
+    serve_version(&hub, &s3, 7, &snap, &[b"img"]).await;
+    let d = tempfile::tempdir().unwrap();
+    let (code, _, err) = run(
+        d.path(),
+        &hub,
+        &["hub", "pull", "--version", "7", "--force", "--no-media"],
+    )
+    .await;
+    assert_eq!(code, 0, "{err}");
+    let img = sha(b"img");
+    Mock::given(method("POST"))
+        .and(path(api("versions/init")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "upload_id": "11111111-1111-1111-1111-111111111111", "missing": [img],
+            "snapshot_put_url": format!("{}/snap-put", s3.uri()),
+        })))
+        .mount(&hub)
+        .await;
+    let (code, _, err) = run(d.path(), &hub, &["hub", "push"]).await;
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("1 media not downloaded"), "{err}");
+    let reqs = hub.received_requests().await.unwrap();
+    assert!(!reqs.iter().any(|r| r.url.path() == api("versions/commit")));
+    assert!(
+        !s3.received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.method.as_str() == "PUT")
+    );
+}
+
 /// Against a real hub: `PORTER_HUB_TEST_URL`, `PORTER_HUB_TOKEN`, `PORTER_HUB_TEST_SLUG`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]

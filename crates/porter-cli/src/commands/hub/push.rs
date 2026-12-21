@@ -27,10 +27,22 @@ pub async fn run(ctx: &Ctx, hub: &Hub, message: Option<String>, force: bool) -> 
         toml_hash,
     } = snapshot(dir)?;
     let snap_hash = sha256_file(snap.path())?.unwrap_or_default();
-    let media = media_hashes(dir)?;
+    let sync = SyncState::read(dir, hub);
+    let mut media = media_hashes(dir)?;
+    // Media a `pull --no-media` left on the hub are still the project's: listed, so the
+    // new version keeps them, but never uploaded (there is no file to upload).
+    let not_pulled: Vec<String> = match &sync {
+        Some(_) => super::media_not_pulled(dir),
+        None => Vec::new(),
+    };
+    let not_pulled_set: std::collections::HashSet<&str> =
+        not_pulled.iter().map(String::as_str).collect();
+    media.extend(not_pulled.iter().cloned());
+    media.sort();
+    media.dedup();
     let ours: std::collections::HashSet<&str> = media.iter().map(String::as_str).collect();
     let s3 = storage_client()?;
-    let mut base = SyncState::read(dir, hub).map(|s| s.version);
+    let mut base = sync.map(|s| s.version);
     for attempt in 0..2 {
         let retry = force && attempt == 0;
         let forced = force && attempt == 1;
@@ -67,6 +79,15 @@ pub async fn run(ctx: &Ctx, hub: &Hub, message: Option<String>, force: bool) -> 
                     .collect()
             })
             .unwrap_or_default();
+        let lost = missing
+            .iter()
+            .filter(|h| not_pulled_set.contains(h.as_str()))
+            .count();
+        if lost > 0 {
+            bail!(
+                "{lost} media not downloaded here are gone from the hub too, so this push would drop them; run extract again to re-fetch them from the source"
+            );
+        }
 
         if !ctx.json {
             let kb = std::fs::metadata(snap.path())
@@ -134,7 +155,14 @@ pub async fn run(ctx: &Ctx, hub: &Hub, message: Option<String>, force: bool) -> 
             .get("number")
             .and_then(Value::as_u64)
             .context("the hub's commit response has no version number")?;
-        SyncState::write(dir, hub, number, db_hash.clone(), toml_hash.clone())?;
+        SyncState::write(
+            dir,
+            hub,
+            number,
+            db_hash.clone(),
+            toml_hash.clone(),
+            not_pulled.clone(),
+        )?;
         if ctx.json {
             print_json(&json!({
                 "v": 1, "event": "hub-pushed", "version": number, "media_uploaded": total,

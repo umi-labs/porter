@@ -69,6 +69,10 @@ fn table(rows: &[(Stage, Summary)], dry_load: bool) {
 
 /// Runs `plan` through the engine's session; this side only renders and wires SIGINT.
 async fn drive(dir: &Path, json: bool, plan: RunPlan) -> Result<i32> {
+    // Load reads the media files: refuse while a `porter hub pull --no-media` left some out.
+    if matches!(plan, RunPlan::Stage(Stage::Load, _) | RunPlan::All { .. }) {
+        super::hub::check_media_pulled(dir)?;
+    }
     tracing::debug!(dir = %dir.display(), "opening project");
     let session = Session::open(dir)?;
     let dry_load = match &plan {
