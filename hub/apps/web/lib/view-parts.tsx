@@ -319,11 +319,14 @@ export function Overview({
   reportBase,
   audience,
   issuesHref,
+  runs,
 }: {
   snap: Snapshot;
   reportBase: string;
   audience: "staff" | "client" | "share";
   issuesHref?: string;
+  /** Staff: the runs card, placed right under the pipeline (above coverage, issues and reports). */
+  runs?: ReactNode;
 }) {
   const plain = audience === "client";
   // Set up on the hub and never run: there is nothing but porter.toml yet.
@@ -362,11 +365,14 @@ export function Overview({
       </div>
 
       {fresh ? (
-        <Empty title="Not run yet">
-          {plain
-            ? "Your Umi team hasn’t run this project yet."
-            : "Run all stages below. The result shows here when the run finishes."}
-        </Empty>
+        <>
+          <Empty title="Not run yet">
+            {plain
+              ? "Your Umi team hasn’t run this project yet."
+              : "Run all stages below. The result shows here when the run finishes."}
+          </Empty>
+          {runs}
+        </>
       ) : (
         <>
           {o.views && statusBanner(o.views, o.writes, sev("error"), n, plain)}
@@ -400,6 +406,8 @@ export function Overview({
               </ol>
             )}
           </Section>
+
+          {runs}
 
           <div className="flex flex-wrap gap-5">
             <Section title={plain ? "What’s been found" : "Coverage"} className="flex-[1_1_420px]">

@@ -51,14 +51,14 @@ export default async function Home() {
             </EmptyTitle>
             <EmptyDescription className="text-sm">
               {staff
-                ? "Projects appear here when someone pushes one from porter on their computer."
+                ? "Create one with New project below, or push one from porter on your computer."
                 : "Projects appear here when your Umi team invites you to one."}
             </EmptyDescription>
           </EmptyHeader>
           {staff && (
             <EmptyContent>
               <span className="flex flex-wrap items-center justify-center gap-1.5 text-xs text-muted-foreground">
-                <Kbd>porter hub login</Kbd>, then <Kbd>porter hub push</Kbd> from the project
+                From the CLI: <Kbd>porter hub login</Kbd>, then <Kbd>porter hub push</Kbd> from the project
               </span>
             </EmptyContent>
           )}
