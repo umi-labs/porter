@@ -60,6 +60,11 @@ pub(crate) fn cdn_url(asset: &AssetDoc) -> String {
     asset.url.split(['?', '#']).next().unwrap_or("").to_string()
 }
 
+/// Images come from Sanity's image CDN, which doesn't serve the uploaded bytes.
+fn is_cdn_image(url: &str) -> bool {
+    url.contains("cdn.sanity.io/images/")
+}
+
 /// The asset's real extension: the CDN URL's, else the mime subtype.
 fn asset_ext(a: &AssetDoc, url: &str) -> String {
     let last = url.rsplit('/').next().unwrap_or("");
@@ -210,7 +215,8 @@ async fn one(ctx: &StageCtx, client: &Client, a: &AssetDoc) -> Result<Outcome> {
             );
         }
     };
-    if !a.sha1.is_empty() && sha1_hex(&bytes) != a.sha1 {
+    // The image CDN re-encodes and strips metadata, so only files arrive byte-for-byte.
+    if !a.sha1.is_empty() && !is_cdn_image(&url) && sha1_hex(&bytes) != a.sha1 {
         return fail(
             Severity::Error,
             format!("{}: downloaded file doesn't match Sanity's SHA-1", a.id),
@@ -244,6 +250,12 @@ async fn one(ctx: &StageCtx, client: &Client, a: &AssetDoc) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_files_are_checked_against_sha1() {
+        assert!(is_cdn_image("https://cdn.sanity.io/images/p/production/abc-10x10.jpg"));
+        assert!(!is_cdn_image("https://cdn.sanity.io/files/p/production/abc.pdf"));
+    }
 
     fn asset(filename: Option<&str>) -> AssetDoc {
         AssetDoc {
