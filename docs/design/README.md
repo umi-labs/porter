@@ -68,4 +68,4 @@ Issue severity: error (red circle), warning (amber square), info (grey ring). Re
 
 Foundations; desktop Launcher, Overview, Mapping editor, URLs, Apply sheet, and edge states; hub Project overview (Role tweak: developer / client), Uploads, Share links (with run secrets and public view), Device approval, Run log (Outcome tweak), and edge states.
 
-Sample data (Seaview Hotels, counts, people) is invented. The hub host `porter.umidigital.co.uk` is a placeholder.
+Sample data (Seaview Hotels, counts, people) is invented. The hub host in the boards (`porter.umidigital.co.uk`) is a placeholder that doesn't exist; the real hub is https://porter.dokploy.umisites.com.
