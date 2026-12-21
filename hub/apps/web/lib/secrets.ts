@@ -63,7 +63,8 @@ export async function deleteSecret(db: Db, actor: Actor, slug: string, name: str
   return { name, set: false };
 }
 
-export type NeededSecret = SecretRef & { set: boolean };
+/** `problem`: the name can't be a run secret (reserved or malformed), so porter.toml has to name another. */
+export type NeededSecret = SecretRef & { set: boolean; problem: string | null };
 
 /**
  * The run secrets `toml` (a version's porter.toml) makes porter read, each with whether the project has it.
@@ -84,5 +85,5 @@ export async function neededSecrets(db: Db, projectId: string, toml: string | nu
       (r) => r.name,
     ),
   );
-  return refs.map((r) => ({ ...r, set: have.has(r.name) }));
+  return refs.map((r) => ({ ...r, set: have.has(r.name), problem: secretNameProblem(r.name) }));
 }

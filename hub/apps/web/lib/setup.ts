@@ -15,7 +15,7 @@ import {
   WP_USER_ENV,
   wayOf,
 } from "@porter-hub/porter/config";
-import { encryptSecret } from "@porter-hub/porter/secrets";
+import { encryptSecret, secretNameProblem } from "@porter-hub/porter/secrets";
 import { packTarZst } from "@porter-hub/storage/tar";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -236,6 +236,15 @@ export async function commitToml(
   } catch {
     throw new HttpError(409, "The latest porter.toml can't be read; fix it locally and push");
   }
+  // Names can come from porter.toml (token_env, api_key_env): refuse any that would steer porter, the loader or the
+  // shell (LD_PRELOAD, NODE_OPTIONS, PATH...) before anything is stored. The worker re-checks before spawning.
+  const secrets = Object.entries(
+    typeof opts.secrets === "function" ? opts.secrets(toml) : (opts.secrets ?? {}),
+  );
+  for (const [name, value] of secrets) {
+    const problem = value ? secretNameProblem(name) : null;
+    if (problem) throw new HttpError(400, `porter.toml names ${name} as a secret: ${problem}`);
+  }
 
   const tmp = await mkdtemp(join(tmpdir(), "porter-setup-"));
   const snapshotKey = keys.snapshot(p.id, randomUUID());
@@ -287,8 +296,7 @@ export async function commitToml(
               media.slice(i, i + 5000).map((m) => ({ versionId: v.id, projectId: p.id, sha256: m.sha256 })),
             );
       }
-      const secrets = typeof opts.secrets === "function" ? opts.secrets(toml) : (opts.secrets ?? {});
-      for (const [name, value] of Object.entries(secrets)) {
+      for (const [name, value] of secrets) {
         if (!value) continue;
         const enc = encryptSecret(p.id, name, value);
         await tx

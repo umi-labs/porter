@@ -258,7 +258,13 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
                                 {x.optional ? "Optional · " : ""}named at {x.where}
                               </span>
                             </span>
-                            <SecretForm slug={slug} name={x.name} missing />
+                            {x.problem ? (
+                              <span className="text-xs text-err">
+                                {x.problem}. Name another env var in porter.toml (Setup → porter.toml).
+                              </span>
+                            ) : (
+                              <SecretForm slug={slug} name={x.name} missing />
+                            )}
                           </li>
                         ))}
                     </ul>

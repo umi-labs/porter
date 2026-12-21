@@ -258,4 +258,34 @@ describe("setup on the hub", () => {
     expect(got.PORTER_PAYLOAD_API_KEY).toBe("pk-mine");
     expect((await neededSecrets(conn.db, pid, toml)).every((x) => x.set)).toBe(true);
   });
+
+  test("an env name from porter.toml that would hijack porter's runtime is refused, and nothing is stored", async () => {
+    for (const bad of [
+      "LD_PRELOAD",
+      "NODE_OPTIONS",
+      "PATH",
+      "BASH_ENV",
+      "DYLD_INSERT_LIBRARIES",
+      "lower_case",
+    ]) {
+      const hand = `[source]\nadapter = "sanity"\n[destination]\nadapter = "payload"\nurl = "https://cms.example.com"\napi_key_env = "${bad}"\n`;
+      await saveRawToml(conn.db, as("dev"), "acme", hand);
+      const before = (await latest()).number;
+      const err = await saveSetup(conn.db, as("dev"), "acme", {
+        adapter: "sanity",
+        kinds: ["sanity-export"],
+        upload: await addUpload("ready", "export.tar.gz"),
+        destUrl: "https://cms.example.com",
+        payloadKey: "/tmp/evil.so",
+      }).catch((e) => e);
+      expect(err).toBeInstanceOf(HttpError);
+      expect((err as HttpError).status).toBe(400);
+      expect((await latest()).number).toBe(before);
+      const rows = await conn.db
+        .select()
+        .from(runSecret)
+        .where(and(eq(runSecret.projectId, pid), eq(runSecret.name, bad)));
+      expect(rows).toEqual([]);
+    }
+  });
 });
