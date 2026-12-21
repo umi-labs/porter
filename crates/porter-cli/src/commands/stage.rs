@@ -79,7 +79,7 @@ async fn drive(dir: &Path, json: bool, plan: RunPlan) -> Result<i32> {
         RunPlan::Stage(_, o) => !o.apply,
         RunPlan::All { apply, .. } => !apply,
     };
-    let printer = Printer::start(json, session.subscribe());
+    let printer = Printer::start(json, session.subscribe_all());
     let handle = match session.run(plan) {
         Ok(h) => h,
         Err(e) => {
@@ -160,7 +160,7 @@ pub async fn generate_into(dir: &Path, json: bool, repo: &Path) -> Result<i32> {
         anyhow::bail!("--into needs destination.adapter = \"payload\"");
     }
     let events = porter_engine::events::EventSink::new(4096);
-    let printer = Printer::start(json, events.subscribe());
+    let printer = Printer::start(json, events.subscribe_all());
     let mut report = None;
     let slot = &mut report;
     let res = porter_engine::stage::run_stage(
