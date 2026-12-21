@@ -180,6 +180,22 @@ impl FieldStats {
     }
 }
 
+/// Every layout block in `v` at any depth: in objects, lists, other blocks' props and
+/// children (a builder nested in a group, as Sanity's often are). Parent before children.
+fn each_block(v: &FieldValue, f: &mut dyn FnMut(&Block)) {
+    fn block(b: &Block, f: &mut dyn FnMut(&Block)) {
+        f(b);
+        b.props.values().for_each(|p| each_block(p, f));
+        b.children.iter().for_each(|c| block(c, f));
+    }
+    match v {
+        FieldValue::Layout(bs) => bs.iter().for_each(|b| block(b, f)),
+        FieldValue::List(xs) => xs.iter().for_each(|x| each_block(x, f)),
+        FieldValue::Object(m) => m.values().for_each(|x| each_block(x, f)),
+        _ => {}
+    }
+}
+
 impl TypeSummary {
     /// From the normalised documents in the store (rows that don't decode as `Document`,
     /// such as connector raw items, are skipped).
@@ -203,26 +219,21 @@ impl TypeSummary {
             }
             for (k, v) in &d.fields {
                 t.fields.entry(k.clone()).or_default().observe(v, &types);
-                if let FieldValue::Layout(bs) = v {
-                    for b in bs {
-                        b.walk(&mut |b: &Block| {
-                            let kind = block_kind(&b.kind);
-                            let module = b.original.as_ref().map(|o| o.module.clone());
-                            let st =
-                                blocks
-                                    .entry((kind.clone(), module.clone()))
-                                    .or_insert_with(|| BlockStats {
-                                        kind,
-                                        module,
-                                        ..BlockStats::default()
-                                    });
-                            st.count += 1;
-                            for (pk, pv) in &b.props {
-                                st.props.entry(pk.clone()).or_default().observe(pv, &types);
-                            }
+                each_block(v, &mut |b: &Block| {
+                    let kind = block_kind(&b.kind);
+                    let module = b.original.as_ref().map(|o| o.module.clone());
+                    let st = blocks
+                        .entry((kind.clone(), module.clone()))
+                        .or_insert_with(|| BlockStats {
+                            kind,
+                            module,
+                            ..BlockStats::default()
                         });
+                    st.count += 1;
+                    for (pk, pv) in &b.props {
+                        st.props.entry(pk.clone()).or_default().observe(pv, &types);
                     }
-                }
+                });
             }
         }
         for t in s.types.values_mut() {

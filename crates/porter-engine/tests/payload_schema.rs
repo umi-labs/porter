@@ -909,11 +909,19 @@ fn store_with(docs: Vec<(&str, Vec<(&str, FieldValue)>)>) -> (tempfile::TempDir,
     let d = tempfile::tempdir().unwrap();
     let p = Project::init(d.path(), "t", "wordpress").unwrap();
     for (sid, fields) in docs {
+        put_doc(&p, sid, "post", fields);
+    }
+    (d, p)
+}
+
+/// Stores one document of type `ty`.
+fn put_doc(p: &Project, sid: &str, ty: &str, fields: Vec<(&str, FieldValue)>) {
+    {
         let src = sref(sid);
         let id = ItemId::new(ItemKind::Document, &src);
         let doc = Document {
             id,
-            doc_type: "post".into(),
+            doc_type: ty.into(),
             status: DocStatus::Published,
             locale: None,
             translations: vec![],
@@ -936,7 +944,6 @@ fn store_with(docs: Vec<(&str, Vec<(&str, FieldValue)>)>) -> (tempfile::TempDir,
             .put_item(ItemKind::Document, id, &src, &doc)
             .unwrap();
     }
-    (d, p)
 }
 
 fn obj(kv: Vec<(&str, FieldValue)>) -> FieldValue {
@@ -1156,4 +1163,74 @@ fn test_app_reads_generated_porter_collections() {
     let hl = field(&hb.fields, "highlights");
     assert_eq!(hl.kind, "array");
     assert_eq!(field(&hl.fields, "city").relation_to, ["cityPage"]);
+}
+
+/// A page builder nested in an object (Sanity's `singlePageContent.singlePageContent`):
+/// its blocks' fields are typed like a collection's, not all `text`.
+#[test]
+fn nested_layout_block_fields_are_typed() {
+    let doc = |sid: &str| FieldValue::Doc(ItemId::new(ItemKind::Document, &sref(sid)));
+    let carousel = porter_model::Block {
+        kind: porter_model::BlockKind::Raw,
+        props: [
+            ("addToAnchor", FieldValue::Bool(false)),
+            ("count", FieldValue::Number(3.0)),
+            ("navItem", obj(vec![("label", text("Go"))])),
+            ("trips", FieldValue::List(vec![doc("c1"), doc("k1")])),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect(),
+        children: vec![],
+        original: Some(porter_model::Original {
+            builder: "sanity".into(),
+            module: "cardCarousel".into(),
+            classes: vec![],
+            settings: serde_json::Value::Null,
+        }),
+    };
+    let (_d, p) = store_with(vec![(
+        "1",
+        vec![(
+            "content",
+            obj(vec![("body", FieldValue::Layout(vec![carousel]))]),
+        )],
+    )]);
+    put_doc(&p, "c1", "city", vec![]);
+    put_doc(&p, "k1", "country", vec![]);
+    let sum = TypeSummary::from_store(p.store()).unwrap();
+    let mut map = mapping("post", "posts", &[("content", "content")]);
+    for (ty, to) in [("city", "cities"), ("country", "countries")] {
+        map.types.insert(
+            ty.into(),
+            TypeMap {
+                to: Some(to.into()),
+                ..TypeMap::default()
+            },
+        );
+    }
+    map.blocks.push(BlockMap {
+        r#match: BlockMatch {
+            kind: None,
+            module: Some("cardCarousel".into()),
+        },
+        to: "card-carousel".into(),
+        fields: ["addToAnchor", "count", "navItem", "trips"]
+            .iter()
+            .map(|k| (k.to_string(), k.to_string()))
+            .collect(),
+    });
+    let out = tempfile::tempdir().unwrap();
+    schema_generate::generate(&sum, &map, out.path()).unwrap();
+    let back = read_payload_config(out.path()).unwrap();
+    let fs = &back.blocks["card-carousel"];
+    assert_eq!(field(fs, "addToAnchor").kind, "checkbox");
+    assert_eq!(field(fs, "count").kind, "number");
+    let nav = field(fs, "navItem");
+    assert_eq!(nav.kind, "group");
+    assert_eq!(field(&nav.fields, "label").kind, "text");
+    let trips = field(fs, "trips");
+    assert_eq!(trips.kind, "relationship");
+    assert_eq!(trips.relation_to, ["cities", "countries"]);
+    assert!(trips.polymorphic && trips.many, "{trips:?}");
 }

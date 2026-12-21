@@ -6,6 +6,8 @@ use serde_json::Value;
 #[derive(Debug, PartialEq)]
 pub(crate) enum Shape {
     Reference { id: String, weak: bool },
+    /// A reference with no `_ref`: added in the studio but never pointed at anything.
+    EmptyReference,
     Image,
     File,
     PortableText,
@@ -43,7 +45,7 @@ pub(crate) fn shape(v: &Value) -> Shape {
                     id: id.to_string(),
                     weak: o.get("_weak").and_then(Value::as_bool).unwrap_or(false),
                 },
-                None => Shape::Object,
+                None => Shape::EmptyReference,
             },
             Some("image") => Shape::Image,
             Some("file") => Shape::File,
@@ -99,6 +101,10 @@ mod tests {
                 id: "abc".into(),
                 weak: false
             }
+        );
+        assert_eq!(
+            shape(&json!({"_type":"reference","_key":"k"})),
+            Shape::EmptyReference
         );
         assert_eq!(
             shape(&json!({"_type":"image","asset":{"_ref":"image-a-1x1-png"}})),
