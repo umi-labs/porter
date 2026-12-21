@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { getDb } from "@porter-hub/db";
 import { notFound } from "next/navigation";
 import { ProjectFrame } from "@/components/porter/app-frame";
@@ -12,9 +14,10 @@ import { fmtDate } from "@/lib/format";
 import { foundrySites } from "@/lib/foundry-sites";
 import { roleCan } from "@/lib/permissions";
 import { access, HttpError, isStaff, listAllProjects, listInvitations, listMembers } from "@/lib/projects";
-import { listSecrets } from "@/lib/secrets";
+import { listSecrets, neededSecrets } from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
 import { listShares } from "@/lib/shares";
+import { latestSnapshot } from "@/lib/snapshot-reader";
 import { DataTable, Section } from "@/lib/view-parts";
 import { deleteSecret, invite, removeMember, resend, revoke, revokeShare, setRole } from "./actions";
 import { FoundryForm } from "./foundry-form";
@@ -32,6 +35,8 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
   let invitations: Awaited<ReturnType<typeof listInvitations>> = [];
   let shares: Awaited<ReturnType<typeof listShares>> = [];
   let secrets: Awaited<ReturnType<typeof listSecrets>> = [];
+  let needed: Awaited<ReturnType<typeof neededSecrets>> = [];
+  let tomlVersion: number | null = null;
   let canShare: boolean;
   let canMembers: boolean;
   let canSecrets: boolean;
@@ -44,7 +49,13 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
     canMembers = roleCan(role, "manage_members");
     canSecrets = roleCan(role, "manage_secrets");
     if (!canShare && !canMembers && !canSecrets && !staff) notFound();
-    if (canSecrets) secrets = await listSecrets(db, user, slug);
+    if (canSecrets) {
+      secrets = await listSecrets(db, user, slug);
+      const snap = await latestSnapshot(db, ctx.project.id);
+      tomlVersion = snap?.version.number ?? null;
+      const toml = snap ? await readFile(join(snap.dir, "porter.toml"), "utf8").catch(() => null) : null;
+      needed = await neededSecrets(db, ctx.project.id, toml);
+    }
     if (canMembers)
       [members, invitations] = await Promise.all([
         listMembers(db, user, slug),
@@ -72,7 +83,6 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
     ["foundry", "Foundry site", staff],
     ["shares", "Share links", true],
     ["secrets", "Run secrets", true],
-    ["retention", "Retention", true],
   ];
   const row = "flex flex-wrap items-center gap-2.5 border-t py-2.5 first:border-t-0";
   return (
@@ -232,11 +242,38 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
           >
             {canSecrets ? (
               <>
+                {needed.some((x) => !x.set) && (
+                  <div className="flex flex-col gap-1 rounded-lg border border-warn/40 bg-warn-soft p-3">
+                    <h3 className="m-0 text-sm font-semibold">
+                      Needed by porter.toml (v{tomlVersion}), not set
+                    </h3>
+                    <ul className="m-0 flex list-none flex-col p-0">
+                      {needed
+                        .filter((x) => !x.set)
+                        .map((x) => (
+                          <li key={x.name} className={row}>
+                            <span className="flex min-w-[180px] flex-1 flex-col">
+                              <code className="break-all text-xs font-semibold">{x.name}</code>
+                              <span className="text-xs text-muted-foreground">
+                                {x.optional ? "Optional · " : ""}named at {x.where}
+                              </span>
+                            </span>
+                            <SecretForm slug={slug} name={x.name} missing />
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
                 <ul className="m-0 flex list-none flex-col p-0">
                   {secrets.map((x) => (
                     <li key={x.name} className={row}>
                       <code className="min-w-[180px] flex-1 break-all text-xs">{x.name}</code>
-                      <span className="text-xs text-muted-foreground">Set {fmtDate(x.updated_at)}</span>
+                      <span className="text-xs text-muted-foreground">
+                        Set {fmtDate(x.updated_at)}
+                        {needed.length > 0 &&
+                          !needed.some((n) => n.name === x.name) &&
+                          " · not named in porter.toml"}
+                      </span>
                       <SecretForm slug={slug} name={x.name} />
                       <form action={deleteSecret.bind(null, slug, x.name)}>
                         <Button type="submit" variant="destructive" className="press">
@@ -252,9 +289,6 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
             ) : (
               <p className="m-0 text-muted-foreground">You can’t manage run secrets.</p>
             )}
-          </Section>
-          <Section id="retention" title="Retention">
-            <p className="m-0 text-muted-foreground">Coming soon.</p>
           </Section>
         </div>
       </div>
