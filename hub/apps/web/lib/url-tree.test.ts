@@ -18,7 +18,11 @@ describe("buildUrlTree", () => {
   test("one host collapses into the root; folders follow the path", () => {
     expect(tree.name).toBe("www.kirker.com");
     expect(tree.children.map((c) => c.name)).toEqual(["about", "holidays"]);
-    expect(child(child(tree, "about"), "artists").children.map((c) => c.name)).toEqual(["anna", "ben", "old"]);
+    expect(child(child(tree, "about"), "artists").children.map((c) => c.name)).toEqual([
+      "anna",
+      "ben",
+      "old",
+    ]);
   });
   test("counts roll up over the whole subtree, the folder's own page included", () => {
     expect(tree).toMatchObject({ pages: 7, mapped: 3, broken: 1 });

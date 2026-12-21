@@ -7,5 +7,11 @@ import { admin, deviceAuthorization, magicLink, organization, twoFactor } from "
 export const auth = betterAuth({
   database: drizzleAdapter({} as never, { provider: "pg" }),
   emailAndPassword: { enabled: true },
-  plugins: [organization(), magicLink({ sendMagicLink: async () => {} }), deviceAuthorization(), admin(), twoFactor()],
+  plugins: [
+    organization(),
+    magicLink({ sendMagicLink: async () => {} }),
+    deviceAuthorization(),
+    admin(),
+    twoFactor(),
+  ],
 });

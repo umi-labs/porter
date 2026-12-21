@@ -55,7 +55,10 @@ export function buildUrlTree(rows: UrlRow[], { leafCap = 200 }: { leafCap?: numb
   const index = new Map<string, Map<string, UrlNode>>(); // parent path -> children by name
   const childOf = (parent: UrlNode, name: string) => {
     let kids = index.get(parent.path);
-    if (!kids) index.set(parent.path, (kids = new Map()));
+    if (!kids) {
+      kids = new Map();
+      index.set(parent.path, kids);
+    }
     let c = kids.get(name);
     if (!c) {
       c = node(name, parent.path ? `${parent.path}/${name}` : name);
