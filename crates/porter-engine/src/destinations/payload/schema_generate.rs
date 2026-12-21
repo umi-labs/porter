@@ -287,6 +287,16 @@ fn db_names<'a>(names: impl Iterator<Item = &'a str> + Clone) -> HashMap<String,
     out
 }
 
+/// A `dbName` that shortens only this field's own segment. A plain string would replace
+/// the whole table name and (for blocks) share one table across every parent; the
+/// function form keeps the parent's name. Versions wrap custom names in `_…_v`, so the
+/// parent's wrapping is stripped first to stop it piling up at each level.
+fn db_name_fn(segment: &str) -> String {
+    format!(
+        "({{ tableName = '' }}) => `${{tableName.replace(/^_(.+)_v$/, '$1')}}_{segment}`"
+    )
+}
+
 fn render(fields: &[Field], indent: usize, out: &mut String) {
     let pad = " ".repeat(indent);
     let short = db_names(
@@ -302,7 +312,7 @@ fn render(fields: &[Field], indent: usize, out: &mut String) {
             q(&f.kind)
         ));
         if let Some(db) = short.get(&f.name) {
-            out.push_str(&format!("{pad}  dbName: {},\n", q(db)));
+            out.push_str(&format!("{pad}  dbName: {},\n", db_name_fn(db)));
         }
         if f.required {
             out.push_str(&format!("{pad}  required: true,\n"));
@@ -482,7 +492,7 @@ fn build(summary: &TypeSummary, mapping: &MappingConfig, blocks_dir: &str) -> Bu
         let id = block_ident(&slug);
         let db_name = block_db
             .get(&slug)
-            .map(|d| format!("\x20 dbName: {},\n", q(d)))
+            .map(|d| format!("\x20 dbName: {},\n", db_name_fn(&format!("blocks_{d}"))))
             .unwrap_or_default();
         let mut fields = vec![];
         if mapping.raw_block.as_deref() == Some(slug.as_str()) {
@@ -764,6 +774,9 @@ mod db_name_tests {
         }];
         let mut out = String::new();
         render(&fields, 0, &mut out);
-        assert!(out.contains("dbName: \"fcb\""), "{out}");
+        assert!(
+            out.contains("dbName: ({ tableName = '' }) => `${tableName.replace(/^_(.+)_v$/, '$1')}_fcb`"),
+            "{out}"
+        );
     }
 }
