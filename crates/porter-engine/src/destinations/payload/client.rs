@@ -166,6 +166,36 @@ impl PayloadClient {
         finish(&label, res).await.map(Some)
     }
 
+    /// Which of `ids` exist in `collection` (as strings), drafts included: one GET per
+    /// 100 ids (`where[id][in]`).
+    pub async fn existing(
+        &self,
+        collection: &str,
+        ids: &[Value],
+    ) -> Result<std::collections::HashSet<String>> {
+        let mut out = std::collections::HashSet::new();
+        for chunk in ids.chunks(100) {
+            let list = chunk
+                .iter()
+                .map(key_string)
+                .collect::<Result<Vec<_>>>()?
+                .join(",");
+            let limit = chunk.len().to_string();
+            let req = self.req(Method::GET, collection).query(&[
+                ("where[id][in]", list.as_str()),
+                ("limit", limit.as_str()),
+                ("depth", "0"),
+                ("draft", "true"),
+                ("select[id]", "true"),
+            ]);
+            let body = self.send(req).await?;
+            for d in body["docs"].as_array().into_iter().flatten() {
+                out.insert(key_string(&d["id"])?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Unkeyed create: sent once, never retried, since a retry after a commit would
     /// duplicate the doc. Prefer `upsert`, which can retry safely.
     pub async fn create(&self, collection: &str, data: &Value, draft: bool) -> Result<Value> {

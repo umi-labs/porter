@@ -18,6 +18,18 @@ impl Store {
         Ok(())
     }
 
+    /// Forgets where `item` landed (the destination no longer has it).
+    pub fn drop_dest_id(&self, item: ItemId) -> Result<()> {
+        self.conn().execute(
+            &format!(
+                "UPDATE dest_ids SET deleted_at = {NOW}, updated_at = {NOW}
+                 WHERE item_id = ?1 AND deleted_at IS NULL"
+            ),
+            [item.to_string()],
+        )?;
+        Ok(())
+    }
+
     pub fn dest_id(&self, item: ItemId) -> Result<Option<(String, Value)>> {
         let row: Option<(String, String)> = self
             .conn()
