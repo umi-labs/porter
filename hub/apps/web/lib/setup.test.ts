@@ -23,7 +23,8 @@ import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { HttpError } from "./projects";
 import { cancelRun, createRun } from "./runs";
-import { getSetup, saveSetup } from "./setup";
+import { neededSecrets } from "./secrets";
+import { getSetup, saveRawToml, saveSetup } from "./setup";
 import { versionDir } from "./snapshot-reader";
 import { keys, putFile } from "./storage";
 
@@ -219,5 +220,42 @@ describe("setup on the hub", () => {
     expect(got.PORTER_WP_USERNAME).toBe("harry");
     expect(got.PORTER_WP_PASSWORD).toBe("abcd efgh ijkl mnop");
     expect((await getSetup(conn.db, as("dev"), "acme")).hasWpLogin).toBe(true);
+  });
+
+  test("a hand-written porter.toml: raw edits keep comments, the form keeps its env names and saves keys there", async () => {
+    const hand = `# hand-written\n[source]\nadapter = "sanity"\n[[connectors]]\nkind = "sanity-api"\nproject_id = "abc"\ndataset = "production"\ntoken_env = "MY_SANITY_TOKEN"\n[destination]\nadapter = "payload"\nurl = "https://cms.example.com"\napi_key_env = "PORTER_PAYLOAD_API_KEY"\n`;
+    expect(await status(saveRawToml(conn.db, as("viewer"), "acme", hand))).toBe(403);
+    expect(await status(saveRawToml(conn.db, as("dev"), "acme", "[oops"))).toBe(400);
+    await saveRawToml(conn.db, as("dev"), "acme", hand);
+    const dir = await versionDir(await latest());
+    expect(readFileSync(join(dir, "porter.toml"), "utf8")).toBe(hand);
+    const s = await getSetup(conn.db, as("dev"), "acme");
+    expect(s).toMatchObject({
+      hasComments: true,
+      tokenEnv: "MY_SANITY_TOKEN",
+      keyEnv: "PORTER_PAYLOAD_API_KEY",
+    });
+    expect((await neededSecrets(conn.db, pid, hand)).filter((x) => !x.set).map((x) => x.name)).toEqual([
+      "MY_SANITY_TOKEN",
+      "PORTER_PAYLOAD_API_KEY",
+    ]);
+
+    await saveSetup(conn.db, as("dev"), "acme", {
+      adapter: "sanity",
+      kinds: ["sanity-api"],
+      projectId: "abc",
+      dataset: "production",
+      destUrl: "https://cms.example.com",
+      sanityToken: "sk-mine",
+      payloadKey: "pk-mine",
+    });
+    const toml = readFileSync(join(await versionDir(await latest()), "porter.toml"), "utf8");
+    expect(toml).toContain('token_env = "MY_SANITY_TOKEN"');
+    expect(toml).toContain('api_key_env = "PORTER_PAYLOAD_API_KEY"');
+    const rows = await conn.db.select().from(runSecret).where(eq(runSecret.projectId, pid));
+    const got = Object.fromEntries(rows.map((r) => [r.name, decryptSecret(pid, r.name, r)]));
+    expect(got.MY_SANITY_TOKEN).toBe("sk-mine");
+    expect(got.PORTER_PAYLOAD_API_KEY).toBe("pk-mine");
+    expect((await neededSecrets(conn.db, pid, toml)).every((x) => x.set)).toBe(true);
   });
 });

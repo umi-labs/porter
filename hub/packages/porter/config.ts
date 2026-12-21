@@ -1,10 +1,29 @@
 import { parse, stringify } from "smol-toml";
-import { PAYLOAD_KEY_ENV, SANITY_TOKEN_ENV, type Setup, siteRoot } from "./sources";
+import {
+  PAYLOAD_KEY_ENV,
+  SANITY_TOKEN_ENV,
+  type Setup,
+  SOURCES,
+  siteRoot,
+  WP_PASSWORD_ENV,
+  WP_USER_ENV,
+  wayOf,
+} from "./sources";
 
 export * from "./sources";
 export * from "./stages";
 
 type Toml = Record<string, unknown>;
+
+/** Null if `toml` parses, else the parser's first line of complaint. */
+export function tomlProblem(toml: string) {
+  try {
+    parse(toml);
+    return null;
+  } catch (e) {
+    return String((e as Error).message).split("\n")[0];
+  }
+}
 
 /** The host of `[destination] url` in a porter.toml, or null if it has none (or it isn't a URL). */
 export function destinationHost(toml: string) {
@@ -48,39 +67,92 @@ export function uploadRefs(toml: string) {
 
 /**
  * The hub setup form applied to a porter.toml (`prev`, or a fresh one): sets the project name, source,
- * connectors, destination and verify site. Everything else (mapping, tidy rules, redirects) is kept.
- * `uploadName` is the chosen upload's filename.
+ * connectors, destination and verify site. Everything else (mapping, tidy rules, redirects) is kept, and so is
+ * whatever the form doesn't model: a ticked connector keeps its other keys (and its own `token_env`), connectors
+ * of kinds the form doesn't offer stay, and `[destination]` keeps its `api_key_env`. Comments and layout are not
+ * kept (the TOML is re-written); the Setup page says so before saving. `uploadName` is the chosen upload's filename.
  */
 export function applySetup(prev: string | null, name: string, s: Setup, uploadName?: string) {
   const doc = (prev ? parse(prev) : {}) as Toml;
   const project = (doc.project ?? {}) as Toml;
   doc.project = { ...project, name: (project.name as string) || name };
   doc.source = { ...((doc.source ?? {}) as Toml), adapter: s.adapter };
+  const before = Array.isArray(doc.connectors) ? (doc.connectors as Toml[]) : [];
+  const had = (kind: string) => before.find((c) => c?.kind === kind) ?? {};
+  const formKinds = new Set(SOURCES.flatMap((x) => x.ways.map((w) => w.kind)));
+  // Kept as they are: kinds the form never offers, and this source's local-only ways (wp-db) it can't edit.
+  const kept = before.filter(
+    (c) =>
+      typeof c?.kind === "string" &&
+      (!formKinds.has(c.kind) || wayOf(s.adapter, c.kind)?.input === "local-only"),
+  );
   const connectors: Toml[] = [];
   const file = s.upload && uploadName ? uploadPath(s.upload, uploadName) : undefined;
   const site = s.siteUrl ? siteRoot(s.siteUrl) : undefined;
   for (const kind of s.kinds) {
-    if (kind === "wxr" || kind === "sanity-export") connectors.push({ kind, path: file });
-    if (kind === "umbraco-json") connectors.push({ kind, paths: [file] });
-    if (kind === "wp-rest") connectors.push({ kind, url: s.url });
+    const old = had(kind);
+    if (kind === "wxr" || kind === "sanity-export") connectors.push({ ...old, kind, path: file });
+    if (kind === "umbraco-json") connectors.push({ ...old, kind, paths: [file] });
+    if (kind === "wp-rest") connectors.push({ ...old, kind, url: s.url });
     if (kind === "sanity-api")
-      connectors.push({ kind, project_id: s.projectId, dataset: s.dataset, token_env: SANITY_TOKEN_ENV });
-    if (kind === "crawl" && site) connectors.push({ kind, url: site });
+      connectors.push({
+        ...old,
+        kind,
+        project_id: s.projectId,
+        dataset: s.dataset,
+        token_env: typeof old.token_env === "string" ? old.token_env : SANITY_TOKEN_ENV,
+      });
+    if (kind === "crawl" && site) connectors.push({ ...old, kind, url: site });
   }
-  doc.connectors = connectors;
+  doc.connectors = [...connectors, ...kept];
   // The form shows verify.site_url as the live site, so clearing it there clears it here too.
   const verify = { ...((doc.verify ?? {}) as Toml), site_url: site };
   if (!site) delete verify.site_url;
   if (Object.keys(verify).length) doc.verify = verify;
   else delete doc.verify;
-  if (s.destUrl)
+  if (s.destUrl) {
+    const dest = (doc.destination ?? {}) as Toml;
     doc.destination = {
-      ...((doc.destination ?? {}) as Toml),
+      ...dest,
       adapter: "payload",
       url: s.destUrl,
-      api_key_env: PAYLOAD_KEY_ENV,
+      api_key_env: typeof dest.api_key_env === "string" ? dest.api_key_env : PAYLOAD_KEY_ENV,
     };
+  }
   return stringify(doc);
+}
+
+/** A run secret a porter.toml needs: an env var it names (any `*_env` key), or one porter reads for a connector. */
+export type SecretRef = { name: string; where: string; optional: boolean };
+
+/**
+ * Every env var a porter.toml makes porter read: each `*_env` value (`token_env`, `api_key_env`, ...), with where
+ * it's named, plus the optional WordPress login for a `wp-rest` connector. Throws if the TOML doesn't parse.
+ */
+export function secretRefs(toml: string): SecretRef[] {
+  const out: SecretRef[] = [];
+  const walk = (v: unknown, path: string) => {
+    if (Array.isArray(v)) {
+      v.forEach((x, i) => {
+        const kind = (x as Toml | null)?.kind;
+        walk(x, `${path}[${typeof kind === "string" ? kind : i}]`);
+      });
+    } else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v as Toml)) {
+        const at = path ? `${path}.${k}` : k;
+        if (k.endsWith("_env") && typeof x === "string" && x)
+          out.push({ name: x, where: at, optional: false });
+        else walk(x, at);
+      }
+    }
+  };
+  const doc = parse(toml) as Toml;
+  walk(doc, "");
+  const connectors = Array.isArray(doc.connectors) ? (doc.connectors as Toml[]) : [];
+  if (connectors.some((c) => c?.kind === "wp-rest"))
+    for (const name of [WP_USER_ENV, WP_PASSWORD_ENV])
+      out.push({ name, where: "connectors[wp-rest] login", optional: true });
+  return out.filter((r, i) => out.findIndex((x) => x.name === r.name) === i);
 }
 
 /** The setup form's values read back from a porter.toml (null if it can't be parsed). */

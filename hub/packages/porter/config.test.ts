@@ -1,6 +1,6 @@
 import { parse } from "smol-toml";
 import { describe, expect, test } from "vitest";
-import { applySetup, readSetup, uploadRefs } from "./config";
+import { applySetup, readSetup, secretRefs, uploadRefs } from "./config";
 
 const ID = "0193c1a2-7b3c-7d4e-8f90-123456789abc";
 
@@ -71,7 +71,11 @@ describe("setup toml", () => {
       }),
     ) as Record<string, any>;
     expect(cleared.verify).toBeUndefined();
-    expect(cleared.connectors).toEqual([{ kind: "wp-rest", url: "https://old.example.com" }]);
+    // The wp-db connector is this source's local-only way: the form can't edit it, so it stays.
+    expect(cleared.connectors).toEqual([
+      { kind: "wp-rest", url: "https://old.example.com" },
+      { kind: "wp-db", dump: "d.sql" },
+    ]);
   });
 
   test("REST and a crawl together; a pasted REST URL as the live site crawls the site root", () => {
@@ -93,6 +97,45 @@ describe("setup toml", () => {
       url: rest,
       siteUrl: "https://hotel.example.com",
     });
+  });
+
+  test("re-setup keeps what the form doesn't model: extra connector keys, custom env names, other kinds", () => {
+    const prev = `[source]\nadapter = "sanity"\n[[connectors]]\nkind = "sanity-api"\nproject_id = "old"\ndataset = "staging"\ntoken_env = "MY_SANITY"\napi_version = "2024-01-01"\n[[connectors]]\nkind = "custom-thing"\nx = 1\n[destination]\nadapter = "payload"\nurl = "https://a.example.com"\napi_key_env = "PORTER_PAYLOAD_API_KEY"\ntimeout_secs = 90\n`;
+    const doc = parse(
+      applySetup(prev, "P", {
+        adapter: "sanity",
+        kinds: ["sanity-api"],
+        projectId: "abc",
+        dataset: "production",
+        destUrl: "https://b.example.com",
+      }),
+    ) as Record<string, any>;
+    expect(doc.connectors).toEqual([
+      {
+        kind: "sanity-api",
+        project_id: "abc",
+        dataset: "production",
+        token_env: "MY_SANITY",
+        api_version: "2024-01-01",
+      },
+      { kind: "custom-thing", x: 1 },
+    ]);
+    expect(doc.destination).toEqual({
+      adapter: "payload",
+      url: "https://b.example.com",
+      api_key_env: "PORTER_PAYLOAD_API_KEY",
+      timeout_secs: 90,
+    });
+  });
+
+  test("secretRefs lists every *_env the config names, once, plus the optional WordPress login", () => {
+    const toml = `[[connectors]]\nkind = "sanity-api"\ntoken_env = "PORTER_SANITY_TOKEN"\n[[connectors]]\nkind = "wp-rest"\nurl = "https://x"\n[destination]\napi_key_env = "PORTER_PAYLOAD_API_KEY"\n[other]\ntoken_env = "PORTER_SANITY_TOKEN"\n`;
+    expect(secretRefs(toml)).toEqual([
+      { name: "PORTER_SANITY_TOKEN", where: "connectors[sanity-api].token_env", optional: false },
+      { name: "PORTER_PAYLOAD_API_KEY", where: "destination.api_key_env", optional: false },
+      { name: "PORTER_WP_USERNAME", where: "connectors[wp-rest] login", optional: true },
+      { name: "PORTER_WP_PASSWORD", where: "connectors[wp-rest] login", optional: true },
+    ]);
   });
 
   test("uploadRefs only takes uploads/<uuid>/<name> paths", () => {
