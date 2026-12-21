@@ -111,6 +111,7 @@ export function makeApi(
     listRuns: route<P>((a, _r, p) => runs.listRuns(db, a, slugOf(p))),
     getRun: route<P>((a, _r, p) => runs.getRun(db, a, slugOf(p), p.id)),
     cancelRun: route<P>((a, _r, p) => runs.cancelRun(db, a, slugOf(p), p.id)),
+    runLog: raw((a, _r, p) => runs.runLog(db, a, slugOf(p), p.id)),
     runEvents: raw((a, r, p) => runs.runEvents(db, (opts.listener ?? getListener)(), a, slugOf(p), p.id, r)),
     listSecrets: route<P>((a, _r, p) => sec.listSecrets(db, a, slugOf(p))),
     putSecret: route<P>(async (a, r, p) => sec.putSecret(db, a, slugOf(p), p.name, await body(r))),

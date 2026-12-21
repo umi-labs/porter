@@ -249,7 +249,10 @@ export async function runEvents(
   const { project: p } = await access(db, actor, slug, "view_raw");
   const row = await loadRun(db, p.id, id);
   const runId = row.r.id;
-  const q = new URL(req.url).searchParams.get("after");
+  const sp = new URL(req.url).searchParams;
+  const q = sp.get("after");
+  // `?at=1` (the web run page) adds each event's stored time as `at`; the CLI's stream stays porter's own events.
+  const withAt = sp.get("at") === "1";
   let last = parse(schemas.after, req.headers.get("last-event-id") ?? q ?? 0);
   const enc = new TextEncoder();
   let stop = () => {};
@@ -276,12 +279,15 @@ export async function runEvents(
             let n: number;
             do {
               const evs = await db
-                .select({ seq: runEvent.seq, event: runEvent.event })
+                .select({ seq: runEvent.seq, event: runEvent.event, at: runEvent.createdAt })
                 .from(runEvent)
                 .where(and(eq(runEvent.runId, runId), gt(runEvent.seq, last)))
                 .orderBy(asc(runEvent.seq))
                 .limit(REPLAY_BATCH);
-              for (const e of evs) send(`id: ${e.seq}\ndata: ${JSON.stringify(e.event)}\n\n`);
+              for (const e of evs) {
+                const data = withAt ? { ...(e.event as object), at: e.at } : e.event;
+                send(`id: ${e.seq}\ndata: ${JSON.stringify(data)}\n\n`);
+              }
               n = evs.length;
               if (n) last = evs[n - 1].seq;
             } while (n === REPLAY_BATCH && !closed);
@@ -323,6 +329,40 @@ export async function runEvents(
       "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-store",
       "x-accel-buffering": "no",
+    },
+  });
+}
+
+const LOG_BATCH = 5000;
+
+/** The whole stored log as NDJSON, one `{seq, at, ...event}` per line (the page only keeps the last 2,000 lines). */
+export async function runLog(db: Db, actor: Actor, slug: string, id: string) {
+  const { project: p } = await access(db, actor, slug, "view_raw");
+  const row = await loadRun(db, p.id, id);
+  const enc = new TextEncoder();
+  let last = 0;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(ctl) {
+      const evs = await db
+        .select({ seq: runEvent.seq, event: runEvent.event, at: runEvent.createdAt })
+        .from(runEvent)
+        .where(and(eq(runEvent.runId, row.r.id), gt(runEvent.seq, last)))
+        .orderBy(asc(runEvent.seq))
+        .limit(LOG_BATCH);
+      if (!evs.length) return ctl.close();
+      last = evs[evs.length - 1].seq;
+      ctl.enqueue(
+        enc.encode(
+          evs.map((e) => `${JSON.stringify({ seq: e.seq, at: e.at, ...(e.event as object) })}\n`).join(""),
+        ),
+      );
+    },
+  });
+  return new Response(body, {
+    headers: {
+      "content-type": "application/x-ndjson; charset=utf-8",
+      "content-disposition": `attachment; filename="porter-run-${row.r.id.slice(0, 8)}.ndjson"`,
+      "cache-control": "no-store",
     },
   });
 }
