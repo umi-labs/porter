@@ -42,6 +42,9 @@ impl Store {
     pub fn open(path: &Path, media_dir: PathBuf) -> Result<Store> {
         let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        // WAL + NORMAL: no fsync per commit (the hub's disk made analyse take minutes, not seconds). Still crash-safe;
+        // a power cut can lose the last few commits, which a re-run redoes.
+        conn.execute_batch("PRAGMA synchronous = NORMAL")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         match version {
