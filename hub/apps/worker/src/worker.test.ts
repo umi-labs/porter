@@ -465,13 +465,18 @@ describe("worker", () => {
     const pem = `-----BEGIN KEY-----\nline1${randomBytes(6).toString("hex")}\nline2${randomBytes(6).toString("hex")}\n-----END KEY-----`;
     const enc = (name: string, v: string) => ({ projectId: pid, name, ...encryptSecret(pid, name, v) });
     // FTP_PROXY: saved before it became reserved (inserted directly); it must not reach porter.
-    await conn.db
-      .insert(runSecret)
-      .values([enc("MY_TOKEN", value), enc("MY_PEM", pem), enc("FTP_PROXY", "http://proxy.example:3128")]);
+    await conn.db.insert(runSecret).values([
+      enc("MY_TOKEN", value),
+      enc("MY_PEM", pem),
+      enc("FTP_PROXY", "http://proxy.example:3128"),
+      // A runtime-hijack name stored by any route (a config's api_key_env, a direct insert) never reaches porter.
+      enc("LD_PRELOAD", "/tmp/evil.so"),
+      enc("NODE_OPTIONS", "--require /tmp/evil.js"),
+    ]);
     const pad = "x".repeat(4096 - "not json ".length - 4); // the token straddles the 4 KB malformed-line cut
     const bin = fakePorter(
       [
-        `echo "{\\"v\\":1,\\"event\\":\\"test-echo\\",\\"t\\":\\"Bearer $MY_TOKEN\\",\\"proxy\\":\\"$FTP_PROXY\\"}"`,
+        `echo "{\\"v\\":1,\\"event\\":\\"test-echo\\",\\"t\\":\\"Bearer $MY_TOKEN\\",\\"proxy\\":\\"$FTP_PROXY\\",\\"ld\\":\\"$LD_PRELOAD\\",\\"node\\":\\"$NODE_OPTIONS\\"}"`,
         `echo "not json $MY_TOKEN"`,
         `echo "not json ${pad}$MY_TOKEN"`,
         `printf '%s\\n' "$MY_PEM"`,
@@ -488,9 +493,15 @@ describe("worker", () => {
     for (const l of pem.split("\n").slice(1, 3)) expect(stored).not.toContain(l);
     expect(String(r.error)).not.toContain(value);
     expect(list.find((e) => e.event === "test-echo")?.proxy).toBe("");
-    const skipped = list.find((e) => e.event === "hub-note" && e.kind === "secret-skipped");
-    expect(skipped?.message).toContain("FTP_PROXY");
-    expect(String(skipped?.message)).not.toContain("proxy.example");
+    expect(list.find((e) => e.event === "test-echo")?.ld).toBe("");
+    expect(list.find((e) => e.event === "test-echo")?.node).toBe("");
+    const skipped = list
+      .filter((e) => e.event === "hub-note" && e.kind === "secret-skipped")
+      .map((e) => String(e.message));
+    for (const name of ["FTP_PROXY", "LD_PRELOAD", "NODE_OPTIONS"])
+      expect(skipped.some((m) => m.includes(name))).toBe(true);
+    expect(skipped.join("\n")).not.toContain("proxy.example");
+    expect(skipped.join("\n")).not.toContain("evil");
     expect(list.find((e) => e.event === "test-echo")?.t).toBe("Bearer [secret:MY_TOKEN]");
     expect(list.find((e) => e.event === "hub-malformed")?.line).toBe("not json [secret:MY_TOKEN]");
     expect(list.find((e) => e.event === "hub-stderr")?.text).toContain("auth failed with [secret:MY_TOKEN]");

@@ -146,7 +146,13 @@ export async function createUpload(db: Db, actor: Actor, slug: string, input: un
     });
     await audit(tx, actor, p.id, "upload.create", id, { filename, size: body.size, purpose: body.purpose });
   });
-  return { id, state: "uploading", part_size: partSizeFor(body.size), part_count: partCount(body.size), filename };
+  return {
+    id,
+    state: "uploading",
+    part_size: partSizeFor(body.size),
+    part_count: partCount(body.size),
+    filename,
+  };
 }
 
 export async function listUploads(db: Db, actor: Actor, slug: string) {

@@ -1,6 +1,7 @@
 "use client";
 import { STAGES } from "@porter-hub/porter/stages";
-import { LockIcon } from "lucide-react";
+import { CheckIcon, LockIcon, TriangleAlertIcon } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,18 @@ import { Label } from "@/components/ui/label";
  * Queues a remote run. Apply is never the default and needs the destination host typed out. Apply runs load on
  * its own (the hub refuses "all" with apply), so ticking it switches the form to load only.
  */
-export function RunForm({ slug, host }: { slug: string; host: string | null }) {
+export function RunForm({
+  slug,
+  host,
+  secrets = [],
+  canSecrets = false,
+}: {
+  slug: string;
+  host: string | null;
+  /** Run secrets the latest porter.toml names, with whether each is set. */
+  secrets?: { name: string; where: string; optional: boolean; set: boolean }[];
+  canSecrets?: boolean;
+}) {
   const router = useRouter();
   const [all, setAll] = useState(true);
   const [stages, setStages] = useState<string[]>([]);
@@ -30,6 +42,7 @@ export function RunForm({ slug, host }: { slug: string; host: string | null }) {
   const [busy, setBusy] = useState(false);
   const loads = all || stages.includes("load");
   const hostOk = !!host && confirm.trim().toLowerCase() === host.toLowerCase();
+  const missing = secrets.filter((x) => !x.set && !x.optional);
 
   function toggleApply(on: boolean) {
     setApply(on);
@@ -62,7 +75,7 @@ export function RunForm({ slug, host }: { slug: string; host: string | null }) {
   return (
     <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border bg-muted/40 p-4">
       <FieldSet className="gap-3">
-        <FieldLegend variant="label">Run on the hub (latest version)</FieldLegend>
+        <FieldLegend variant="label">Start a run on the latest version</FieldLegend>
         <Label className={check}>
           <Checkbox
             checked={all}
@@ -124,6 +137,49 @@ export function RunForm({ slug, host }: { slug: string; host: string | null }) {
                   porter.toml has no [destination] url, so there is nothing to apply to.
                 </em>
               ))}
+          </div>
+        )}
+        {secrets.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium">Run secrets porter.toml needs</span>
+            <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
+              {secrets.map((x) => (
+                <li
+                  key={x.name}
+                  title={`Named at ${x.where}`}
+                  className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 font-mono text-xs ${
+                    x.set
+                      ? "bg-background"
+                      : x.optional
+                        ? "border-dashed text-muted-foreground"
+                        : "border-warn/50 bg-warn-soft text-warn"
+                  }`}
+                >
+                  {x.set ? (
+                    <CheckIcon className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <TriangleAlertIcon className="size-3.5" aria-hidden="true" />
+                  )}
+                  {x.name}
+                  <span className="font-sans">
+                    {x.set ? "set" : x.optional ? "optional, not set" : "missing"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {missing.length > 0 && (
+              <FieldDescription className="text-warn">
+                {missing.length === 1 ? "This one isn’t" : "These aren’t"} set, so the stage that reads{" "}
+                {missing.length === 1 ? "it" : "them"} will fail.{" "}
+                {canSecrets ? (
+                  <Link href={`/p/${slug}/settings#secrets`} className="font-medium underline">
+                    Add {missing.length === 1 ? "it" : "them"} in Settings
+                  </Link>
+                ) : (
+                  "Ask a project owner or developer to add them."
+                )}
+              </FieldDescription>
+            )}
           </div>
         )}
         <div className="flex flex-wrap items-center gap-3">

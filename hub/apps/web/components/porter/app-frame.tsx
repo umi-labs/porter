@@ -127,6 +127,7 @@ export function ProjectFrame({
   active,
   wide,
   version,
+  page,
   children,
 }: {
   project: { name: string; slug: string };
@@ -135,14 +136,23 @@ export function ProjectFrame({
   active: string;
   wide?: boolean;
   version?: number;
+  /** A page below a tab (a run), shown as the last breadcrumb. */
+  page?: string;
   children: ReactNode;
 }) {
+  // Projects / <project> / <tab or page>: the project crumb links back to its overview from any of its pages.
+  const here = page ?? (active === "Overview" ? null : active);
+  const crumbs: Crumb[] = [
+    { label: "Projects", href: "/" },
+    here ? { label: project.name, href: `/p/${project.slug}` } : { label: project.name },
+    ...(here ? [{ label: here }] : []),
+  ];
   return (
     <AppFrame
       wide={wide}
       version={version}
       user={user}
-      crumbs={[{ label: "Projects", href: "/" }, { label: project.name }]}
+      crumbs={crumbs}
       project={project}
       role={role}
       tabs={projectTabs(project.slug, role, active)}

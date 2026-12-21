@@ -1,4 +1,5 @@
 import { runSecret } from "@porter-hub/db";
+import { type SecretRef, secretRefs } from "@porter-hub/porter/config";
 import { encryptSecret, secretNameProblem } from "@porter-hub/porter/secrets";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -60,4 +61,29 @@ export async function deleteSecret(db: Db, actor: Actor, slug: string, name: str
     await audit(tx, actor, p.id, "secret.delete", name);
   });
   return { name, set: false };
+}
+
+/** `problem`: the name can't be a run secret (reserved or malformed), so porter.toml has to name another. */
+export type NeededSecret = SecretRef & { set: boolean; problem: string | null };
+
+/**
+ * The run secrets `toml` (a version's porter.toml) makes porter read, each with whether the project has it.
+ * Names only; no permission check (callers have already checked `run` or `manage_secrets`). Empty when there is no
+ * porter.toml or it doesn't parse.
+ */
+export async function neededSecrets(db: Db, projectId: string, toml: string | null): Promise<NeededSecret[]> {
+  if (!toml) return [];
+  let refs: SecretRef[];
+  try {
+    refs = secretRefs(toml);
+  } catch {
+    return [];
+  }
+  if (!refs.length) return [];
+  const have = new Set(
+    (await db.select({ name: runSecret.name }).from(runSecret).where(eq(runSecret.projectId, projectId))).map(
+      (r) => r.name,
+    ),
+  );
+  return refs.map((r) => ({ ...r, set: have.has(r.name), problem: secretNameProblem(r.name) }));
 }

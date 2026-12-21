@@ -9,11 +9,13 @@ import {
   PAYLOAD_KEY_ENV,
   readSetup,
   SANITY_TOKEN_ENV,
+  secretRefs,
+  tomlProblem,
   WP_PASSWORD_ENV,
   WP_USER_ENV,
   wayOf,
 } from "@porter-hub/porter/config";
-import { encryptSecret } from "@porter-hub/porter/secrets";
+import { encryptSecret, secretNameProblem } from "@porter-hub/porter/secrets";
 import { packTarZst } from "@porter-hub/storage/tar";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -103,15 +105,36 @@ export async function getSetup(db: Db, actor: Actor, slug: string) {
     .select({ name: runSecret.name })
     .from(runSecret)
     .where(eq(runSecret.projectId, p.id));
+  const names = toml ? envNames(toml) : { token: SANITY_TOKEN_ENV, key: PAYLOAD_KEY_ENV };
+  const has = (n: string) => secrets.some((s) => s.name === n);
   return {
     project: p,
     role,
     current: toml ? readSetup(toml) : null,
+    toml,
+    // Comments and layout don't survive the form's re-write of porter.toml; the page warns first.
+    hasComments: !!toml && /^\s*#/m.test(toml),
     version: v?.number ?? null,
+    versionNote: v ? { message: v.message, createdAt: v.createdAt } : null,
     uploads,
-    hasSanityToken: secrets.some((s) => s.name === SANITY_TOKEN_ENV),
-    hasPayloadKey: secrets.some((s) => s.name === PAYLOAD_KEY_ENV),
-    hasWpLogin: secrets.some((s) => s.name === WP_PASSWORD_ENV),
+    tokenEnv: names.token,
+    keyEnv: names.key,
+    hasSanityToken: has(names.token),
+    hasPayloadKey: has(names.key),
+    hasWpLogin: has(WP_PASSWORD_ENV),
+  };
+}
+
+/** The env names a porter.toml gives the Sanity token and the Payload key (the form's defaults when it names none). */
+function envNames(toml: string) {
+  let refs: ReturnType<typeof secretRefs> = [];
+  try {
+    refs = secretRefs(toml);
+  } catch {} // unparseable: the defaults; saving reports the parse error
+  const at = (prefix: string) => refs.find((r) => r.where.startsWith(prefix))?.name;
+  return {
+    token: at("connectors[sanity-api].token_env") ?? SANITY_TOKEN_ENV,
+    key: at("destination.api_key_env") ?? PAYLOAD_KEY_ENV,
   };
 }
 
@@ -158,14 +181,35 @@ export async function saveSetup(db: Db, actor: Actor, slug: string, input: unkno
 
   return commitToml(db, actor, p, (prev) => applySetup(prev, p.name, s, uploadName), {
     message: `source set up on the hub (${ways.map((w) => w.label).join(", ")})`,
-    secrets: {
-      [SANITY_TOKEN_ENV]: s.sanityToken,
-      [PAYLOAD_KEY_ENV]: s.payloadKey,
-      [WP_USER_ENV]: s.wpUser,
-      [WP_PASSWORD_ENV]: s.wpPassword,
+    // Stored under the names the saved porter.toml uses, which may be its own (a hand-written token_env).
+    secrets: (toml) => {
+      const n = envNames(toml);
+      return {
+        [n.token]: s.sanityToken,
+        [n.key]: s.payloadKey,
+        [WP_USER_ENV]: s.wpUser,
+        [WP_PASSWORD_ENV]: s.wpPassword,
+      };
     },
     detail: { adapter: s.adapter, kinds: s.kinds },
   });
+}
+
+const MAX_TOML = 1024 * 1024;
+
+/**
+ * Saves `text` as the project's porter.toml, exactly as typed (comments and layout kept), as a new version. It
+ * must parse as TOML; porter checks the rest when it runs.
+ */
+export async function saveRawToml(db: Db, actor: Actor, slug: string, input: unknown) {
+  const { project: p } = await access(db, actor, slug, "push");
+  if (typeof input !== "string" || !input.trim()) throw new HttpError(400, "porter.toml can't be empty");
+  // Form posts turn a textarea's newlines into CRLF; porter.toml keeps LF.
+  const text = input.replace(/\r\n?/g, "\n");
+  if (text.length > MAX_TOML) throw new HttpError(400, "porter.toml is over 1 MB");
+  const problem = tomlProblem(text);
+  if (problem) throw new HttpError(400, `Not valid TOML: ${problem}`);
+  return commitToml(db, actor, p, () => text, { message: "porter.toml edited on the hub" });
 }
 
 /**
@@ -179,7 +223,11 @@ export async function commitToml(
   actor: Actor,
   p: { id: string },
   edit: (prev: string | null) => string,
-  opts: { message: string; secrets?: Record<string, string | undefined>; detail?: object },
+  opts: {
+    message: string;
+    secrets?: Record<string, string | undefined> | ((toml: string) => Record<string, string | undefined>);
+    detail?: object;
+  },
 ) {
   await refuseWhileRunning(db, p.id);
   const base = await latestVersion(db, p.id);
@@ -190,6 +238,15 @@ export async function commitToml(
     toml = edit(prev);
   } catch {
     throw new HttpError(409, "The latest porter.toml can't be read; fix it locally and push");
+  }
+  // Names can come from porter.toml (token_env, api_key_env): refuse any that would steer porter, the loader or the
+  // shell (LD_PRELOAD, NODE_OPTIONS, PATH...) before anything is stored. The worker re-checks before spawning.
+  const secrets = Object.entries(
+    typeof opts.secrets === "function" ? opts.secrets(toml) : (opts.secrets ?? {}),
+  );
+  for (const [name, value] of secrets) {
+    const problem = value ? secretNameProblem(name) : null;
+    if (problem) throw new HttpError(400, `porter.toml names ${name} as a secret: ${problem}`);
   }
 
   const tmp = await mkdtemp(join(tmpdir(), "porter-setup-"));
@@ -242,7 +299,7 @@ export async function commitToml(
               media.slice(i, i + 5000).map((m) => ({ versionId: v.id, projectId: p.id, sha256: m.sha256 })),
             );
       }
-      for (const [name, value] of Object.entries(opts.secrets ?? {})) {
+      for (const [name, value] of secrets) {
         if (!value) continue;
         const enc = encryptSecret(p.id, name, value);
         await tx

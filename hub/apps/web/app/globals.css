@@ -238,26 +238,51 @@
       transform: none;
     }
   }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+/* Accordions (<details class="accordion">) open to their natural height. */
+:root {
+  interpolate-size: allow-keywords;
+}
+.accordion::details-content {
+  height: 0;
+  overflow: clip;
+  transition:
+    height 200ms var(--ease-out-mf),
+    content-visibility 200ms allow-discrete;
+}
+.accordion[open]::details-content {
+  height: auto;
 }
 
 @utility bg-dry-hatch {
   background: repeating-linear-gradient(135deg, var(--dry-soft) 0 5px, var(--dry-hatch) 5px 7px);
 }
 @utility press {
-  transition: transform 120ms var(--ease-out-mf);
+  transition: scale 150ms ease-out;
   &:active {
-    transform: scale(0.97);
+    scale: 0.97;
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  /* Entrances keep their fade, without the scale. */
   .animate-enter {
-    animation: none;
+    animation: fade 200ms ease-out both;
   }
   .animate-shake {
     animation: none;
   }
-  .press:active {
-    transform: none;
+  .press:active,
+  [data-slot="button"]:active {
+    scale: none;
+  }
+  .accordion::details-content {
+    transition: none;
   }
   /* The sidebar's collapse and the mobile sheet's slide: no movement, the sheet keeps its fade. */
   [data-slot="sidebar-gap"],

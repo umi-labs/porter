@@ -332,6 +332,19 @@ The main keys (`?` shows the full list in the app):
 
 See the [user guide](docs/user-guide.md#terminal-ui) for every key and the setup flow.
 
+## The hub
+
+The hub is the shared web app for migrations: push a project, run it on the server, review issues and URLs, and share a read-only view with the client. Umi's hub is **https://porter.dokploy.umisites.com**.
+
+```bash
+porter hub login --url https://porter.dokploy.umisites.com
+porter hub link acme --url https://porter.dokploy.umisites.com --create --name "Acme"   # writes [hub] into porter.toml
+porter hub push          # uploads porter.toml, project.db and media as a new version
+porter hub run all       # or start a run from the project page
+```
+
+Runs on the hub read credentials from the project's **run secrets** (Settings → Run secrets), named by the `*_env` keys in porter.toml (`token_env`, `api_key_env`). The project page and the run form list the ones porter.toml names and say which are missing. Deploying your own hub: [hub/DEPLOY.md](hub/DEPLOY.md).
+
 ## Automation: `--json`
 
 With `--json`, **stdout carries only NDJSON events**, one object per line. Every human message, log line and error goes to stderr. Every event has `"v": 1` (the schema version) and an `"event"` name. Parse stdout line by line and branch on `event`.

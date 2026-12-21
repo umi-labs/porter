@@ -8,7 +8,7 @@ import { putSecret } from "./actions";
 type State = { saved?: string; error?: string } | null;
 
 /** Sets a run secret (new, or a replacement when `name` is given). The value is never shown again. */
-export function SecretForm({ slug, name }: { slug: string; name?: string }) {
+export function SecretForm({ slug, name, missing }: { slug: string; name?: string; missing?: boolean }) {
   const [state, action, pending] = useActionState<State, FormData>(putSecret.bind(null, slug), null);
   return (
     <form action={action} className="flex flex-wrap items-center gap-2">
@@ -32,15 +32,22 @@ export function SecretForm({ slug, name }: { slug: string; name?: string }) {
           name="value"
           type="password"
           autoComplete="off"
-          placeholder={name ? "new value" : "value"}
+          placeholder={name && !missing ? "new value" : "value"}
           required
         />
       </div>
-      <Button type="submit" variant={name ? "outline" : "default"} disabled={pending} className="press">
-        {name ? "Replace" : "Add secret"}
+      <Button
+        type="submit"
+        variant={name && !missing ? "outline" : "default"}
+        disabled={pending}
+        className="press"
+      >
+        {missing ? "Add" : name ? "Replace" : "Add secret"}
       </Button>
       {state?.error && <FieldError className="w-full">{state.error}</FieldError>}
-      {state?.saved && !name && <span className="text-muted-foreground">Saved {state.saved}.</span>}
+      {state?.saved && (!name || missing) && (
+        <span className="text-muted-foreground">Saved {state.saved}.</span>
+      )}
     </form>
   );
 }

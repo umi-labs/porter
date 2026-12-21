@@ -17,6 +17,7 @@ import {
   FieldTitle,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { save } from "./actions";
@@ -32,6 +33,10 @@ export function SetupForm({
   hasSanityToken,
   hasPayloadKey,
   hasWpLogin,
+  tokenEnv,
+  keyEnv,
+  hasComments,
+  version,
 }: {
   slug: string;
   current: Setup | null;
@@ -39,7 +44,14 @@ export function SetupForm({
   hasSanityToken: boolean;
   hasPayloadKey: boolean;
   hasWpLogin: boolean;
+  /** The run-secret names porter.toml gives the Sanity token and the Payload key. */
+  tokenEnv: string;
+  keyEnv: string;
+  /** The current porter.toml has comments, which saving the form drops. */
+  hasComments: boolean;
+  version: number | null;
 }) {
+  const [dropOk, setDropOk] = useState(false);
   const [state, action, pending] = useActionState<State, FormData>(save.bind(null, slug), null);
   const [adapter, setAdapter] = useState(current?.adapter || SOURCES[0].adapter);
   const source = SOURCES.find((s) => s.adapter === adapter) ?? SOURCES[0];
@@ -167,90 +179,88 @@ export function SetupForm({
         )}
         {on("url") && (
           <WaySection title={labelOf("url")}>
-            <>
-              <Field>
-                <FieldLabel htmlFor="setup-url">Site or REST API URL</FieldLabel>
-                <Input
-                  id="setup-url"
-                  name="url"
-                  type="url"
-                  required
-                  value={restUrl}
-                  onChange={(e) => setRestUrl(e.target.value)}
-                  placeholder="https://example.com"
-                />
-                <FieldDescription>The site’s address, or any /wp-json/ URL on it.</FieldDescription>
-              </Field>
-              <FieldSet>
-                <FieldLegend variant="label">WordPress login (optional)</FieldLegend>
-                <FieldDescription>
-                  Without one, porter sees published content only: no drafts, menus, settings or user details.
-                  Use an application password (Users → Profile → Application Passwords), not the account
-                  password. Kept encrypted as run secrets.
-                </FieldDescription>
-                <div className="flex flex-wrap gap-3">
-                  <Field className="flex-[1_1_200px]">
-                    <FieldLabel htmlFor="setup-wpuser">Username</FieldLabel>
-                    <Input
-                      id="setup-wpuser"
-                      name="wpUser"
-                      autoComplete="off"
-                      placeholder={hasWpLogin ? "Saved. Type a new one to replace it" : ""}
-                    />
-                  </Field>
-                  <Field className="flex-[1_1_200px]">
-                    <FieldLabel htmlFor="setup-wppass">Application password</FieldLabel>
-                    <Input
-                      id="setup-wppass"
-                      name="wpPassword"
-                      type="password"
-                      autoComplete="off"
-                      placeholder={hasWpLogin ? "Saved. Type a new one to replace it" : ""}
-                    />
-                  </Field>
-                </div>
-              </FieldSet>
-            </>
+            <Field>
+              <FieldLabel htmlFor="setup-url">Site or REST API URL</FieldLabel>
+              <Input
+                id="setup-url"
+                name="url"
+                type="url"
+                required
+                value={restUrl}
+                onChange={(e) => setRestUrl(e.target.value)}
+                placeholder="https://example.com"
+              />
+              <FieldDescription>The site’s address, or any /wp-json/ URL on it.</FieldDescription>
+            </Field>
+            <FieldSet>
+              <FieldLegend variant="label">WordPress login (optional)</FieldLegend>
+              <FieldDescription>
+                Without one, porter sees published content only: no drafts, menus, settings or user details.
+                Use an application password (Users → Profile → Application Passwords), not the account
+                password. Kept encrypted as run secrets.
+              </FieldDescription>
+              <div className="flex flex-wrap gap-3">
+                <Field className="flex-[1_1_200px]">
+                  <FieldLabel htmlFor="setup-wpuser">Username</FieldLabel>
+                  <Input
+                    id="setup-wpuser"
+                    name="wpUser"
+                    autoComplete="off"
+                    placeholder={hasWpLogin ? "Saved. Type a new one to replace it" : ""}
+                  />
+                </Field>
+                <Field className="flex-[1_1_200px]">
+                  <FieldLabel htmlFor="setup-wppass">Application password</FieldLabel>
+                  <Input
+                    id="setup-wppass"
+                    name="wpPassword"
+                    type="password"
+                    autoComplete="off"
+                    placeholder={hasWpLogin ? "Saved. Type a new one to replace it" : ""}
+                  />
+                </Field>
+              </div>
+            </FieldSet>
           </WaySection>
         )}
         {on("sanity-api") && (
           <WaySection title={labelOf("sanity-api")}>
-            <>
-              <div className="flex flex-wrap gap-3">
-                <Field className="flex-[1_1_180px]">
-                  <FieldLabel htmlFor="setup-pid">Project id</FieldLabel>
-                  <Input
-                    id="setup-pid"
-                    name="projectId"
-                    required
-                    defaultValue={current?.projectId}
-                    className="font-mono"
-                  />
-                </Field>
-                <Field className="flex-[1_1_180px]">
-                  <FieldLabel htmlFor="setup-ds">Dataset</FieldLabel>
-                  <Input
-                    id="setup-ds"
-                    name="dataset"
-                    required
-                    defaultValue={current?.dataset ?? "production"}
-                    className="font-mono"
-                  />
-                </Field>
-              </div>
-              <Field>
-                <FieldLabel htmlFor="setup-token">Read token</FieldLabel>
+            <div className="flex flex-wrap gap-3">
+              <Field className="flex-[1_1_180px]">
+                <FieldLabel htmlFor="setup-pid">Project id</FieldLabel>
                 <Input
-                  id="setup-token"
-                  name="sanityToken"
-                  type="password"
-                  autoComplete="off"
-                  required={!hasSanityToken}
-                  placeholder={hasSanityToken ? "Saved. Type a new one to replace it" : ""}
+                  id="setup-pid"
+                  name="projectId"
+                  required
+                  defaultValue={current?.projectId}
+                  className="font-mono"
                 />
-                <FieldDescription>Kept encrypted as a run secret, never in porter.toml.</FieldDescription>
               </Field>
-            </>
+              <Field className="flex-[1_1_180px]">
+                <FieldLabel htmlFor="setup-ds">Dataset</FieldLabel>
+                <Input
+                  id="setup-ds"
+                  name="dataset"
+                  required
+                  defaultValue={current?.dataset ?? "production"}
+                  className="font-mono"
+                />
+              </Field>
+            </div>
+            <Field>
+              <FieldLabel htmlFor="setup-token">Read token</FieldLabel>
+              <Input
+                id="setup-token"
+                name="sanityToken"
+                type="password"
+                autoComplete="off"
+                required={!hasSanityToken}
+                placeholder={hasSanityToken ? "Saved. Type a new one to replace it" : ""}
+              />
+              <FieldDescription>
+                Kept encrypted as the run secret <code>{tokenEnv}</code>, never in porter.toml.
+              </FieldDescription>
+            </Field>
           </WaySection>
         )}
         {on("site") && (
@@ -301,17 +311,44 @@ export function SetupForm({
               autoComplete="off"
               placeholder={hasPayloadKey ? "Saved. Type a new one to replace it" : ""}
             />
+            <FieldDescription>
+              Run secret <code>{keyEnv}</code>
+              {hasPayloadKey ? ", set" : ", not set yet"}.
+            </FieldDescription>
           </Field>
         </div>
       </section>
 
+      {hasComments && (
+        <div className="flex flex-col gap-2 rounded-lg border border-warn/40 bg-warn-soft p-3">
+          <p className="m-0 font-semibold">
+            v{version}’s porter.toml has comments. Saving this form drops them.
+          </p>
+          <p className="m-0 text-foreground/80">
+            Settings the form doesn’t show are kept, but comments and formatting aren’t. To keep them, use{" "}
+            <a href="#toml" className="font-medium underline">
+              Edit porter.toml
+            </a>{" "}
+            instead.
+          </p>
+          <Label className="flex min-h-11 items-center gap-2 font-normal">
+            <Checkbox checked={dropOk} onCheckedChange={setDropOk} />
+            Re-write it anyway (v{version} keeps the original)
+          </Label>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" size="lg" disabled={pending || !kinds.length} className="press">
-          Save setup
+        <Button
+          type="submit"
+          size="lg"
+          disabled={pending || !kinds.length || (hasComments && !dropOk)}
+          className="press h-9 px-4"
+        >
+          {pending ? "Saving…" : `Save as v${(version ?? 0) + 1}`}
         </Button>
         {state?.saved != null && (
           <span className="text-muted-foreground">
-            Saved as v{state.saved}. <Link href={`/p/${slug}`}>Run it from the overview</Link>.
+            Saved as v{state.saved}. <Link href={`/p/${slug}#runs`}>Run it from the overview</Link>.
           </span>
         )}
         {state?.error && <FieldError className="w-full">{state.error}</FieldError>}
