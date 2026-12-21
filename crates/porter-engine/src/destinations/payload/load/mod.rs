@@ -2,8 +2,10 @@
 //! create with scalars, parents first; pass 2: references, rich text, layouts, parent),
 //! menus, forms, submissions, redirects, settings. Every write is an upsert on a key, and
 //! where each item landed is kept in `dest_ids` as it goes, so a re-run (or a resume after
-//! an interruption) updates and never duplicates. Without `apply` nothing is sent: each
-//! would-be body goes to `raw/load-preview/<collection>/<item>.json`.
+//! an interruption) updates and never duplicates. Recorded ids are checked first: ones the
+//! destination no longer has are forgotten. Without `apply` nothing is written (the check
+//! still reads, given a key): each would-be body goes to
+//! `raw/load-preview/<collection>/<item>.json`.
 
 mod documents;
 mod extras;
@@ -82,11 +84,13 @@ pub(super) async fn run(
             _ => {}
         }
     }
-    let client = if apply {
-        Some(Arc::new(client()?))
-    } else {
-        None
+    // A dry run writes nothing but, given a key, reads: to check recorded ids.
+    let reader = match client() {
+        Ok(c) => Some(Arc::new(c)),
+        Err(e) if apply => return Err(e),
+        Err(_) => None,
     };
+    let client = reader.clone().filter(|_| apply);
     let schema = match config_dir {
         Some(dir) => Some(read_payload_config(&dir)?),
         None => {
@@ -114,6 +118,9 @@ pub(super) async fn run(
     };
     for (item, collection, id) in ctx.project.store().dest_ids()? {
         l.ids.insert(item, &collection, id);
+    }
+    if let Some(c) = &reader {
+        forget_stale(&mut l, c).await?;
     }
     removed(&l)?;
     media::load(&mut l).await?;
@@ -165,6 +172,51 @@ fn mark_preview_done(ctx: &StageCtx, preview_dir: &std::path::Path) -> Result<()
 
 /// Written when a dry run ran to the end; its mtime is the preview's age.
 pub const PREVIEW_DONE: &str = ".done";
+
+/// Drops recorded ids the destination no longer has (it was wiped or replaced since):
+/// those items are created again, and nothing points at the old ids. One GET per
+/// collection per 100 ids. A failed check stops an apply; a dry run warns and goes on.
+async fn forget_stale(l: &mut Loader<'_>, c: &PayloadClient) -> Result<()> {
+    let mut by_coll: HashMap<String, Vec<(ItemId, Value)>> = HashMap::new();
+    for (item, r) in &l.ids.refs {
+        if !r.collection.starts_with("globals/") {
+            by_coll
+                .entry(r.collection.clone())
+                .or_default()
+                .push((*item, r.id.clone()));
+        }
+    }
+    for (coll, rows) in by_coll {
+        let ids: Vec<Value> = rows.iter().map(|(_, v)| v.clone()).collect();
+        let have = match c.existing(&coll, &ids).await {
+            Ok(h) => h,
+            Err(e) if l.apply() => {
+                return Err(e.context(format!("checking recorded ids in {coll}")));
+            }
+            Err(e) => {
+                l.ctx.issue(
+                    IssueKind::WriteFailed,
+                    Severity::Warning,
+                    None,
+                    format!("couldn't check which recorded {coll} ids still exist: {e:#}"),
+                    json!({"collection": coll}),
+                )?;
+                continue;
+            }
+        };
+        for (item, id) in rows {
+            let s = match &id {
+                Value::String(s) => s.clone(),
+                v => v.to_string(),
+            };
+            if !have.contains(&s) {
+                l.ctx.project.store().drop_dest_id(item)?;
+                l.ids.refs.remove(&item);
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Items the source no longer has but an earlier load wrote: never deleted here (that is
 /// the editor's call), but each gets a warning saying where it still is, and a status.

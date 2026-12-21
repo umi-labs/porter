@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use indexmap::IndexMap;
 use porter_model::{IssueKind, Severity};
 use serde_json::json;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
@@ -238,14 +239,81 @@ fn insert(fields: &mut Vec<Field>, path: &str, mut f: Field) {
     }
 }
 
+/// Postgres caps identifiers at 63 characters. Payload names a block's table
+/// `<parent>_blocks_<slug>` and an array's `<parent>_<name>`, so nested long names
+/// overflow; names longer than this get a short `dbName`.
+const LONG_NAME: usize = 12;
+
+/// `scrolling-featured-content` -> `sfc`, `featuredContentBlocks` -> `fcb`.
+fn abbrev(name: &str) -> String {
+    let mut s = String::new();
+    let (mut start, mut prev_lower) = (true, false);
+    for c in name.chars() {
+        if c == '-' || c == '_' {
+            (start, prev_lower) = (true, false);
+            continue;
+        }
+        if start || (c.is_ascii_uppercase() && prev_lower) {
+            s.push(c.to_ascii_lowercase());
+        }
+        start = false;
+        prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+    }
+    if s.len() < 2 {
+        s = name.chars().take(8).collect::<String>().to_ascii_lowercase();
+    }
+    s
+}
+
+/// Short db names for the long ones among `names`, unique among them and against the
+/// short names already in use.
+fn db_names<'a>(names: impl Iterator<Item = &'a str> + Clone) -> HashMap<String, String> {
+    let mut used: HashSet<String> = names
+        .clone()
+        .filter(|n| n.len() <= LONG_NAME)
+        .map(|n| n.to_ascii_lowercase())
+        .collect();
+    let mut out = HashMap::new();
+    for n in names.filter(|n| n.len() > LONG_NAME) {
+        let base = abbrev(n);
+        let mut short = base.clone();
+        let mut i = 2;
+        while !used.insert(short.clone()) {
+            short = format!("{base}{i}");
+            i += 1;
+        }
+        out.insert(n.to_string(), short);
+    }
+    out
+}
+
+/// A `dbName` that shortens only this field's own segment. A plain string would replace
+/// the whole table name and (for blocks) share one table across every parent; the
+/// function form keeps the parent's name. Versions wrap custom names in `_…_v`, so the
+/// parent's wrapping is stripped first to stop it piling up at each level.
+fn db_name_fn(segment: &str) -> String {
+    format!(
+        "({{ tableName = '' }}) => `${{tableName.replace(/^_(.+)_v$/, '$1')}}_{segment}`"
+    )
+}
+
 fn render(fields: &[Field], indent: usize, out: &mut String) {
     let pad = " ".repeat(indent);
+    let short = db_names(
+        fields
+            .iter()
+            .filter(|f| f.kind == "array")
+            .map(|f| f.name.as_str()),
+    );
     for f in fields {
         out.push_str(&format!(
             "{pad}{{\n{pad}  name: {},\n{pad}  type: {},\n",
             q(&f.name),
             q(&f.kind)
         ));
+        if let Some(db) = short.get(&f.name) {
+            out.push_str(&format!("{pad}  dbName: {},\n", db_name_fn(db)));
+        }
         if f.required {
             out.push_str(&format!("{pad}  required: true,\n"));
         }
@@ -418,8 +486,14 @@ fn build(summary: &TypeSummary, mapping: &MappingConfig, blocks_dir: &str) -> Bu
         );
         out.collections.push((coll.to_string(), ident, text));
     }
-    for slug in block_slugs(mapping) {
+    let slugs = block_slugs(mapping);
+    let block_db = db_names(slugs.iter().map(String::as_str));
+    for slug in slugs {
         let id = block_ident(&slug);
+        let db_name = block_db
+            .get(&slug)
+            .map(|d| format!("\x20 dbName: {},\n", db_name_fn(&format!("blocks_{d}"))))
+            .unwrap_or_default();
         let mut fields = vec![];
         if mapping.raw_block.as_deref() == Some(slug.as_str()) {
             fields.push(Field {
@@ -457,6 +531,7 @@ fn build(summary: &TypeSummary, mapping: &MappingConfig, blocks_dir: &str) -> Bu
              export const {id}: Block = {{\n\
              \x20 slug: {slug},\n\
              \x20 interfaceName: '{id}',\n\
+             {db_name}\
              \x20 fields: [\n\
              {body}\
              \x20 ],\n\
@@ -665,4 +740,43 @@ fn fields_use_blocks(fields: &[Field]) -> bool {
     fields
         .iter()
         .any(|f| f.kind == "blocks" || fields_use_blocks(&f.fields))
+}
+
+#[cfg(test)]
+mod db_name_tests {
+    use super::*;
+
+    #[test]
+    fn abbreviates_slugs_and_camel_case() {
+        assert_eq!(abbrev("scrolling-featured-content"), "sfc");
+        assert_eq!(abbrev("featuredContentBlocks"), "fcb");
+        assert_eq!(abbrev("recommendations"), "recommen");
+    }
+
+    #[test]
+    fn only_long_names_get_db_names_and_they_stay_unique() {
+        let names = ["items", "featuredCardItems", "featuredContentItems", "fci"];
+        let m = db_names(names.iter().copied());
+        assert_eq!(m.len(), 2);
+        assert!(!m.contains_key("items"));
+        // `fci` is taken by a short sibling, so both long names get numbered.
+        let mut got: Vec<_> = m.values().cloned().collect();
+        got.sort();
+        assert_eq!(got, ["fci2", "fci3"]);
+    }
+
+    #[test]
+    fn rendered_long_array_carries_db_name() {
+        let fields = vec![Field {
+            name: "featuredContentBlocks".into(),
+            kind: "array".into(),
+            ..Field::default()
+        }];
+        let mut out = String::new();
+        render(&fields, 0, &mut out);
+        assert!(
+            out.contains("dbName: ({ tableName = '' }) => `${tableName.replace(/^_(.+)_v$/, '$1')}_fcb`"),
+            "{out}"
+        );
+    }
 }

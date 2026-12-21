@@ -4,6 +4,7 @@ import type { Block } from 'payload'
 export const CardCarouselBlock: Block = {
   slug: "card-carousel",
   interfaceName: 'CardCarouselBlock',
+  dbName: ({ tableName = '' }) => `${tableName.replace(/^_(.+)_v$/, '$1')}_blocks_cc`,
   fields: [
     {
       name: "cards",

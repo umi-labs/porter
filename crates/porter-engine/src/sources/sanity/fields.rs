@@ -235,6 +235,7 @@ impl Cx<'_> {
         }
         match shape(v) {
             Shape::Reference { id, weak } => self.reference(&id, weak),
+            Shape::EmptyReference => FieldValue::Null,
             Shape::Image | Shape::File => self.media(v),
             Shape::PortableText => self.portable_text(v.as_array().map_or(&[], Vec::as_slice)),
             // A builder when the field ever holds two item types, else a plain list.

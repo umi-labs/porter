@@ -63,18 +63,25 @@ impl Respond for Fake {
         let segs: Vec<&str> = path.split('/').collect();
         match (r.method.as_str(), segs.as_slice()) {
             ("GET", [coll]) => {
-                let filter: Vec<(String, String)> = r
+                // `where[f][equals]=v` and `where[f][in]=a,b`: either way, a list of values.
+                let filter: Vec<(String, Vec<String>)> = r
                     .url
                     .query_pairs()
                     .filter_map(|(k, v)| {
-                        let f = k.strip_prefix("where[")?.strip_suffix("][equals]")?;
-                        Some((f.to_string(), v.to_string()))
+                        let k = k.strip_prefix("where[")?;
+                        if let Some(f) = k.strip_suffix("][equals]") {
+                            return Some((f.to_string(), vec![v.to_string()]));
+                        }
+                        let f = k.strip_suffix("][in]")?;
+                        Some((f.to_string(), v.split(',').map(String::from).collect()))
                     })
                     .collect();
                 let docs: Vec<Value> = st
                     .docs
                     .iter()
-                    .filter(|(c, d)| c == coll && filter.iter().all(|(f, v)| sv(&d[f]) == *v))
+                    .filter(|(c, d)| {
+                        c == coll && filter.iter().all(|(f, vs)| vs.contains(&sv(&d[f])))
+                    })
                     .map(|(_, d)| d.clone())
                     .collect();
                 ResponseTemplate::new(200)
@@ -1492,6 +1499,112 @@ async fn removed_from_source_is_flagged_not_deleted() {
         "{:?}",
         &fake.log()[before..]
     );
+}
+
+/// The destination was wiped or replaced (a fresh database) after a load: the ids in
+/// `dest_ids` point at nothing. Load checks them, drops the stale ones, re-uploads media,
+/// re-creates documents and references the new ids; nothing gone is called "still in
+/// destination". The dry run sees the same.
+#[tokio::test]
+async fn stale_dest_ids_after_destination_reset() {
+    use porter_model::Media;
+    let fake = Fake::default();
+    let s = server(&fake).await;
+    let mut f = fx(&s.uri());
+    map_field(&mut f, "page", "image", "image");
+    let h =
+        f.p.store()
+            .put_media_bytes(b"bytes", "https://old.example.test/m.png", "m.png")
+            .unwrap();
+    let m: Media = f.p.store().get_item(h.id).unwrap().unwrap();
+    let msrc = SourceRef {
+        connector: "media".into(),
+        source_id: m.hash.clone(),
+        url: None,
+    };
+    f.p.store()
+        .put_item(ItemKind::Media, m.id, &msrc, &m)
+        .unwrap();
+    let mut a = doc("page", "post:1", "a", None);
+    a.fields.insert("image".into(), FieldValue::Media(m.id));
+    f.put(&a);
+    f.put(&doc("page", "post:2", "b", Some("post:1")));
+    f.put(&doc("page", "post:3", "c", None));
+    let sum = f.load(true, CancellationToken::new()).await;
+    assert_eq!(exit_code(&sum), 0, "{sum:?}");
+    assert_eq!(patch_of(&fake, "pages/1")["image"], json!(1));
+    // post:3 leaves the source; then the destination database is recreated, and holds
+    // only unrelated docs (so new ids don't happen to match the old ones).
+    f.p.store().soft_delete(did("post:3")).unwrap();
+    {
+        let mut st = fake.0.lock().unwrap();
+        st.docs = vec![
+            ("media".into(), json!({"id": 50, "legacyId": "other"})),
+            ("pages".into(), json!({"id": 50, "legacyId": "other"})),
+        ];
+        st.log.clear();
+    }
+    let no_removed_warning = |f: &Fx| {
+        let issues = issues_of(f, did("post:3"));
+        assert!(
+            !issues
+                .iter()
+                .any(|i| i.message.contains("still in destination")),
+            "{issues:#?}"
+        );
+        assert!(
+            !matches!(f.status(did("post:3")), Some(ItemStatus::Skipped { .. })),
+            "{:?}",
+            f.status(did("post:3"))
+        );
+    };
+
+    // Dry run: references are stand-ins, not the old ids; nothing written.
+    let sum = f.load(false, CancellationToken::new()).await;
+    assert_eq!(exit_code(&sum), 0, "{sum:?}");
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+    let preview: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            f.p.raw_dir("load-preview")
+                .join("pages")
+                .join(format!("{}.json", did("post:1"))),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(preview["image"], json!(format!("dry-run:{}", m.id)));
+    no_removed_warning(&f);
+
+    // Apply: media uploaded again, documents created again, references to the new ids.
+    let sum = f.load(true, CancellationToken::new()).await;
+    assert_eq!(exit_code(&sum), 0, "{sum:?}");
+    let posts: Vec<String> = fake
+        .writes()
+        .iter()
+        .filter(|(m, ..)| m == "POST")
+        .map(|(_, p, _)| p.clone())
+        .collect();
+    assert_eq!(posts, ["media", "pages", "pages"], "{posts:?}");
+    assert_eq!(patch_of(&fake, "pages/51")["image"], json!(51));
+    assert_eq!(patch_of(&fake, "pages/52")["parent"], json!(51));
+    no_removed_warning(&f);
+    for id in [m.id, did("post:1"), did("post:2")] {
+        assert_eq!(f.status(id), Some(ItemStatus::Done));
+    }
+    let mut rows: Vec<(String, Value)> =
+        f.p.store()
+            .dest_ids()
+            .unwrap()
+            .into_iter()
+            .map(|(_, c, v)| (c, v))
+            .collect();
+    rows.sort_by_key(|(c, v)| (c.clone(), v.to_string()));
+    let want: Vec<(String, Value)> = vec![
+        ("media".into(), json!(51)),
+        ("pages".into(), json!(51)),
+        ("pages".into(), json!(52)),
+    ];
+    assert_eq!(rows, want, "post:3's stale row is gone");
 }
 
 #[tokio::test]
