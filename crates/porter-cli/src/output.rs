@@ -3,8 +3,7 @@
 
 use porter_engine::events::Event;
 use serde::Serialize;
-use tokio::sync::broadcast::Receiver;
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
 pub fn init_logging(verbose: u8) {
@@ -87,14 +86,15 @@ pub struct Printer {
 }
 
 impl Printer {
-    pub fn start(json: bool, mut rx: Receiver<Event>) -> Printer {
-        let task = tokio::spawn(async move {
-            loop {
-                match rx.recv().await {
-                    Ok(e) if json => print_json(&e),
-                    Ok(e) => eprintln!("{}", render(&e)),
-                    Err(RecvError::Lagged(n)) => eprintln!("warning: dropped {n} events"),
-                    Err(RecvError::Closed) => break,
+    /// `rx` from `subscribe_all`: unbounded, so a slow stdout (a busy pipe) never costs an event.
+    pub fn start(json: bool, mut rx: UnboundedReceiver<Event>) -> Printer {
+        // Writing blocks on a full pipe, so it runs off the async workers.
+        let task = tokio::task::spawn_blocking(move || {
+            while let Some(e) = rx.blocking_recv() {
+                if json {
+                    print_json(&e)
+                } else {
+                    eprintln!("{}", render(&e))
                 }
             }
         });

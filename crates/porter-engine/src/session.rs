@@ -486,6 +486,11 @@ impl Session {
         self.events.subscribe()
     }
 
+    /// Every event, never dropped (see `EventSink::subscribe_all`).
+    pub fn subscribe_all(&self) -> tokio::sync::mpsc::UnboundedReceiver<Event> {
+        self.events.subscribe_all()
+    }
+
     pub fn running(&self) -> Option<RunInfo> {
         lock(&self.running).clone()
     }

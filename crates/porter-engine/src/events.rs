@@ -111,20 +111,35 @@ impl Event {
     }
 }
 
+/// Lossless subscribers (`subscribe_all`), next to the broadcast channel.
+type Taps = std::sync::Arc<std::sync::Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Event>>>>;
+
 #[derive(Clone)]
-pub struct EventSink(pub broadcast::Sender<Event>);
+pub struct EventSink(pub broadcast::Sender<Event>, Taps);
 
 impl EventSink {
     pub fn new(capacity: usize) -> EventSink {
-        EventSink(broadcast::channel(capacity).0)
+        EventSink(broadcast::channel(capacity).0, Taps::default())
     }
 
+    /// Bounded: a reader that falls `capacity` behind loses the oldest events (`Lagged`). Fine for a UI.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.0.subscribe()
     }
 
+    /// Every event from now on, never dropped (an unbounded queue): for `--json`, whose reader (e.g. the hub's
+    /// worker) must see each stage-started and stage-finished. Ends once every sink clone is dropped.
+    pub fn subscribe_all(&self) -> tokio::sync::mpsc::UnboundedReceiver<Event> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.1.lock().unwrap_or_else(|p| p.into_inner()).push(tx);
+        rx
+    }
+
     /// Fire and forget: no subscribers (or a lagging one) never fails a stage.
     pub fn emit(&self, e: Event) {
+        let mut taps = self.1.lock().unwrap_or_else(|p| p.into_inner());
+        taps.retain(|t| t.send(e.clone()).is_ok());
+        drop(taps);
         let _ = self.0.send(e);
     }
 }
@@ -145,5 +160,37 @@ mod tests {
         let back = Event::from_json(&line).unwrap();
         assert_eq!(serde_json::to_string(&back).unwrap(), line);
         assert!(Event::from_json(r#"{"event":"hub-note","message":"x"}"#).is_none());
+    }
+}
+
+#[cfg(test)]
+mod lossless_tests {
+    use super::*;
+
+    /// The broadcast side keeps 8; `subscribe_all` still gets every one of 5,000 events nobody read in time.
+    #[test]
+    fn subscribe_all_never_drops() {
+        let sink = EventSink::new(8);
+        let mut all = sink.subscribe_all();
+        let mut some = sink.subscribe();
+        for i in 0..5000 {
+            sink.emit(Event::Progress {
+                stage: Stage::Extract,
+                done: i,
+                total: None,
+                label: String::new(),
+            });
+        }
+        drop(sink);
+        let mut n = 0;
+        while let Ok(Event::Progress { done, .. }) = all.try_recv() {
+            assert_eq!(done, n);
+            n += 1;
+        }
+        assert_eq!(n, 5000);
+        assert!(matches!(
+            some.try_recv(),
+            Err(broadcast::error::TryRecvError::Lagged(_))
+        ));
     }
 }
