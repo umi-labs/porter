@@ -115,7 +115,8 @@ given; the worker re-checks that whoever saved it is still staff before cloning.
    repositories** (the Payload site repos), permissions **Contents: Read-only** (Metadata: read-only comes with it).
    If the organisation requires approval for fine-grained tokens, approve it under the organisation's settings.
 2. In Dokploy, add `PORTER_GITHUB_TOKEN=<token>` to the hub's Environment tab and redeploy. `worker` needs it to
-   clone; `web` uses it only to check the repo and branch when the setting is saved.
+   clone; `web` uses it for the settings picker (the repos it can read, their branches, where
+   `payload.config.ts` is) and to check the repo and branch on save. Without it the setting is typed in by hand.
 3. When the token expires, replace it the same way. Runs then fail with "couldn't clone the Payload site repo …".
 
 The token goes to git only as an HTTP header in the environment (never in a URL or on the command line) and is

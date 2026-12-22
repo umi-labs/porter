@@ -4,7 +4,7 @@ import { freshDb } from "@porter-hub/db/test-helper";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { HttpError } from "./projects";
-import { setSiteRepo } from "./site-repo";
+import { pickerLookup, setSiteRepo } from "./site-repo";
 
 let fresh: Awaited<ReturnType<typeof freshDb>>;
 let conn: ReturnType<typeof connect>;
@@ -129,5 +129,48 @@ describe("Payload site repo setting", () => {
       siteDir: null,
       siteRepoSetBy: "staffer",
     });
+  });
+});
+
+describe("site repo picker lookups", () => {
+  const QUERIES = [
+    { kind: "repos" },
+    { kind: "branches", repo: "a/b" },
+    { kind: "dirs", repo: "a/b", branch: "main" },
+  ] as const;
+
+  test("non-staff get 403 before GitHub is asked anything", async () => {
+    const gh = github({});
+    for (const who of ["dev", "viewer"])
+      for (const q of QUERIES)
+        expect(await status(pickerLookup(conn.db, as(who), "kirker", q, TOKEN, gh.f))).toBe(403);
+    expect(gh.calls).toEqual([]);
+  });
+
+  test("staff: asks GitHub with the token; bad repo or branch refused first", async () => {
+    const gh = github({ "/repos/a/b/branches": { status: 200, body: [{ name: "main" }] } });
+    expect(await pickerLookup(conn.db, as("staffer"), "kirker", QUERIES[1], TOKEN, gh.f)).toEqual({
+      ok: true,
+      branches: ["main"],
+    });
+    expect(gh.calls[0]).toEqual({ url: "/repos/a/b/branches", auth: "Bearer github_pat_x" });
+    expect(
+      await status(
+        pickerLookup(conn.db, as("staffer"), "kirker", { kind: "branches", repo: "../x" }, TOKEN, gh.f),
+      ),
+    ).toBe(400);
+    expect(
+      await status(
+        pickerLookup(
+          conn.db,
+          as("staffer"),
+          "kirker",
+          { kind: "dirs", repo: "a/b", branch: "-x" },
+          TOKEN,
+          gh.f,
+        ),
+      ),
+    ).toBe(400);
+    expect(gh.calls).toHaveLength(1);
   });
 });
