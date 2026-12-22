@@ -22,6 +22,35 @@ pub struct ProjectConfig {
     /// Written by `porter hub link`. Never holds a token.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hub: Option<HubConfig>,
+    /// `[[skip]]`: source items left out on purpose (a duplicate, a test page). Normalise marks
+    /// each one skipped, later stages never see it, and `reports/skipped.*` lists it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<SkipItem>,
+}
+
+/// Start of every `[[skip]]` item's status reason (the skipped report tells them apart by it).
+pub const SKIPPED_IN_CONFIG: &str = "skipped in porter.toml";
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SkipItem {
+    /// The source's own id, as issues and reports show it (Sanity `_id`, WordPress id, URL).
+    pub id: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+impl ProjectConfig {
+    /// The status reason for `source_id` if `[[skip]]` lists it.
+    pub fn skip_reason(&self, source_id: &str) -> Option<String> {
+        // Sanity shows a draft as `drafts.<id>` but Porter stores it as `<id>`: either matches.
+        let bare = |id: &str| id.strip_prefix("drafts.").unwrap_or(id).to_string();
+        let s = self.skip.iter().find(|s| bare(&s.id) == bare(source_id))?;
+        Some(match s.reason.trim() {
+            "" => SKIPPED_IN_CONFIG.to_string(),
+            r => format!("{SKIPPED_IN_CONFIG}: {r}"),
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

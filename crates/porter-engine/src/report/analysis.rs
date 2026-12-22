@@ -239,9 +239,13 @@ mod tests {
         assert!(!html.contains("<script"));
         assert!(html.contains("no API access to private posts"));
         assert!(html.contains("Coverage") && html.contains("drafts need auth"));
-        assert!(html.contains(&format!("porter {}", env!("CARGO_PKG_VERSION"))) && html.contains("demo &lt;b&gt;"));
+        assert!(
+            html.contains(&format!("porter {}", env!("CARGO_PKG_VERSION")))
+                && html.contains("demo &lt;b&gt;")
+        );
         assert!(html.contains("<details"));
-        assert_eq!(write_all(&p).unwrap().len(), 1);
+        // analysis.html plus skipped.json and skipped.html
+        assert_eq!(write_all(&p).unwrap().len(), 3);
     }
 
     #[test]
@@ -259,7 +263,8 @@ mod tests {
         p.store().end_run(run, &Summary::default()).unwrap();
         let html = render_analysis(&p).unwrap();
         assert!(html.contains("No coverage recorded"));
-        assert_eq!(write_all(&p).unwrap().len(), 1);
+        // analysis.html plus skipped.json and skipped.html
+        assert_eq!(write_all(&p).unwrap().len(), 3);
     }
 
     #[test]

@@ -4,10 +4,12 @@
 
 mod analysis;
 mod extract;
+mod skipped;
 mod verify;
 
 pub use analysis::render_analysis;
 pub use extract::render_extract;
+pub use skipped::{SkippedItem, collect_skipped, render_skipped};
 pub use verify::render_verify;
 
 use crate::project::Project;
@@ -60,7 +62,8 @@ pub fn write_coverage(project: &Project, c: &Coverage) -> Result<()> {
         .with_context(|| format!("writing {}", p.display()))
 }
 
-/// Writes `reports/{analysis,extract,verify}.html` for each stage with a finished run.
+/// Writes `reports/{analysis,extract,verify}.html` for each stage with a finished run, and
+/// `reports/skipped.{json,html}`.
 pub fn write_all(project: &Project) -> Result<Vec<PathBuf>> {
     let dir = project.reports_dir();
     std::fs::create_dir_all(&dir)?;
@@ -81,6 +84,22 @@ pub fn write_all(project: &Project) -> Result<Vec<PathBuf>> {
         std::fs::write(&p, render(project)?).with_context(|| format!("writing {}", p.display()))?;
         out.push(p);
     }
+    // Once anything has run, always written (an empty list says nothing was left out).
+    let ran = !out.is_empty()
+        || last_finished(project, Stage::Normalise)?.is_some()
+        || last_finished(project, Stage::Load)?.is_some();
+    if !ran {
+        return Ok(out);
+    }
+    let skipped = collect_skipped(project)?;
+    let p = dir.join("skipped.json");
+    std::fs::write(&p, serde_json::to_vec_pretty(&skipped)?)
+        .with_context(|| format!("writing {}", p.display()))?;
+    out.push(p);
+    let p = dir.join("skipped.html");
+    std::fs::write(&p, render_skipped(project, &skipped))
+        .with_context(|| format!("writing {}", p.display()))?;
+    out.push(p);
     Ok(out)
 }
 
