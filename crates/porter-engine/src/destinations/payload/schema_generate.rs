@@ -249,7 +249,9 @@ fn abbrev(name: &str) -> String {
     let mut s = String::new();
     let (mut start, mut prev_lower) = (true, false);
     for c in name.chars() {
-        if c == '-' || c == '_' {
+        // Anything but ASCII letters and digits separates words. The result is spliced into generated
+        // TypeScript (a template literal in `dbName`), so nothing else may reach it.
+        if !c.is_ascii_alphanumeric() {
             (start, prev_lower) = (true, false);
             continue;
         }
@@ -260,7 +262,12 @@ fn abbrev(name: &str) -> String {
         prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
     }
     if s.len() < 2 {
-        s = name.chars().take(8).collect::<String>().to_ascii_lowercase();
+        s = name
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(8)
+            .collect::<String>()
+            .to_ascii_lowercase();
     }
     s
 }
@@ -751,6 +758,14 @@ mod db_name_tests {
         assert_eq!(abbrev("scrolling-featured-content"), "sfc");
         assert_eq!(abbrev("featuredContentBlocks"), "fcb");
         assert_eq!(abbrev("recommendations"), "recommen");
+    }
+
+    #[test]
+    fn abbreviations_never_carry_code() {
+        for name in ["a`${process.exit()}", "x'); drop", "${a}${b}", "é-ü-ß"] {
+            let a = abbrev(name);
+            assert!(a.chars().all(|c| c.is_ascii_alphanumeric()), "{name:?} gave {a:?}");
+        }
     }
 
     #[test]
