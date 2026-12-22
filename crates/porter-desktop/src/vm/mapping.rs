@@ -297,11 +297,6 @@ impl Mapping {
         out
     }
 
-    /// `counts()` once the mapping has been read, for the sidebar.
-    pub fn problem_counts(&self) -> Option<(usize, usize)> {
-        self.loaded().map(|_| self.counts())
-    }
-
     /// (errors, warnings) over `problems()`: the numbers in the header.
     /// Row-less issues (`general_issues`) count too: they block Apply all the same.
     pub fn counts(&self) -> (usize, usize) {
@@ -962,7 +957,6 @@ fields = { title = "heading" }
             message: "collection `x` has no key field".into(),
         });
         assert_eq!(m.counts(), (4, 3));
-        assert_eq!(m.problem_counts(), Some(m.counts()));
     }
 
     #[test]

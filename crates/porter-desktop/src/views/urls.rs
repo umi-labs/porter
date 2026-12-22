@@ -1,20 +1,20 @@
 //! URLs: the old-URL table (old URL, status, target, new URL, result), virtualised, with
-//! the filters as chips that carry their counts. Rows are 28px; long URLs cut in the middle
-//! and keep their last two segments, the whole URL is the tooltip. The numbers are the
+//! the filters with their counts. Long URLs are cut in the middle, whole in the tooltip. The numbers are the
 //! store's, and a chip's number filters to exactly those rows.
 
 use gpui::prelude::*;
-use gpui::{Context, IntoElement, ParentElement, Styled, div, px, uniform_list};
+use gpui::{Context, IntoElement, ParentElement, Styled, div, uniform_list};
 use gpui_component::{h_flex, v_flex};
 use porter_engine::session::RouteFilter;
 
 use crate::project_window::ProjectWindow;
-use crate::theme::{space, text, tokens};
+use crate::theme::space;
 use crate::ui::buttons::{Kind, button};
 use crate::ui::chip::Chip;
 use crate::ui::path_label::PathLabel;
 use crate::ui::table::{self, Col, sized, toggle};
 use crate::vm::urls::Flag;
+use crate::vm::words::{num, sentence};
 
 use super::overview::error;
 
@@ -30,19 +30,18 @@ const FILTERS: [(RouteFilter, &str, Option<porter_model::Severity>); 4] = [
         "Redirect chains",
         Some(porter_model::Severity::Warning),
     ),
-    (RouteFilter::NotFound, "Not found in source", None),
+    (RouteFilter::NotFound, "404 on the old site", None),
 ];
 
 const COLS: [(&str, Col); 5] = [
     ("Old URL", Col::Flex),
     ("Status", Col::Fixed(52.)),
-    ("Target", Col::Fixed(72.)),
+    ("Goes to", Col::Fixed(76.)),
     ("New URL", Col::Flex),
     ("Result", Col::Fixed(150.)),
 ];
 
 pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoElement {
-    let t = tokens(cx);
     let current = w.urls.filter();
     let chips = h_flex()
         .gap(space::S2)
@@ -59,7 +58,7 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                         ("url-filter", i),
                         label,
                         // "…" until this filter has been read: never a guess.
-                        Some(n.map_or("…".to_string(), |n| n.to_string())),
+                        Some(n.map_or("…".to_string(), num)),
                         f == current,
                         level,
                         cx,
@@ -67,9 +66,9 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                     .on_click(cx.listener(move |this, _, _, cx| this.urls_filter(f, cx)))
                 }),
         );
-    let note = div().text_size(text::DENSE).text_color(t.muted).child(
-        "\u{201c}Result\u{201d} comes from porter\u{2019}s route table, not from the new site. \
-             Verify has not checked the live site.",
+    let note = table::muted(
+        "What porter plans for each old URL. The live site has not been checked.",
+        cx,
     );
     let body: gpui::AnyElement = if let Some(e) = w.urls.error() {
         error(e, cx).into_any_element()
@@ -95,17 +94,9 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                 range
                     .filter_map(|i| {
                         let r = this.urls.row(i)?;
-                        let t = tokens(cx);
                         let (state, word) = Flag::chip(r.flag);
-                        let muted = |s: &str| {
-                            if s.is_empty() || s == "—" {
-                                t.muted
-                            } else {
-                                t.text
-                            }
-                        };
                         Some(
-                            table::row(("url-row", i), r.flag.and_then(Flag::level), false, cx)
+                            table::row(("url-row", i), false, cx)
                                 .child(sized(
                                     div().child(PathLabel::new(("url-old", i), r.old.clone())),
                                     Col::Flex,
@@ -115,20 +106,22 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                                     r.status.clone(),
                                     Col::Fixed(52.),
                                 ))
-                                .child(table::cell(("url-target", i), r.target, Col::Fixed(72.)))
+                                .child(table::cell(
+                                    ("url-target", i),
+                                    sentence(r.target),
+                                    Col::Fixed(76.),
+                                ))
                                 .child(
-                                    sized(div(), Col::Flex).child(
-                                        PathLabel::new(("url-new", i), r.new_url.clone())
-                                            .missing(false),
-                                    ),
+                                    sized(div(), Col::Flex)
+                                        .child(PathLabel::new(("url-new", i), r.new_url.clone())),
                                 )
-                                .child(
-                                    div()
-                                        .w(px(150.))
-                                        .flex_none()
-                                        .text_color(muted(&r.new_url))
-                                        .child(Chip::new(state).label(word)),
-                                ),
+                                .child(sized(div().flex(), Col::Fixed(150.)).child(
+                                    // Only what needs a look gets a chip.
+                                    match r.flag {
+                                        Some(_) => Chip::new(state).label(word).into_any_element(),
+                                        None => div().into_any_element(),
+                                    },
+                                )),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -140,11 +133,17 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
     };
     v_flex()
         .size_full()
-        .p(space::S4)
+        .px(space::S6)
+        .pt(space::S4)
         .gap(space::S3)
         .child(table::page_head("URLs", w.urls.summary(), cx))
         .child(chips)
         .child(note)
-        .child(table::header(&COLS, cx))
-        .child(div().flex_1().min_h_0().child(body))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(table::header(&COLS, cx))
+                .child(div().flex_1().min_h_0().child(body)),
+        )
 }

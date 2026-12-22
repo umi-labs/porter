@@ -5,27 +5,30 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, SystemTime};
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, div, hsla, px,
+    KeyDownEvent, MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, div, hsla, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState, Paste};
-use gpui_component::{ActiveTheme, Root, h_flex, v_flex};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{Root, TitleBar, h_flex, v_flex};
 use porter_engine::events::Event;
 use porter_engine::report::Coverage;
 use porter_engine::session::{MediaRow, RouteFilter, RunOutcome, RunPlan, Session, StageOpts};
 use porter_engine::stage::SchemaMode;
-use porter_model::{ItemId, Stage};
+use porter_model::{ItemId, Severity, Stage};
 
 use crate::bridge::{Bridge, DataResult, UiEvent, coalesce};
 use crate::sidebar::{self, Section, View};
-use crate::theme::{radius, text, tokens};
+use crate::theme::{radius, space, text, tokens};
 use crate::thumbs::{Cache, Thumb};
-use crate::ui::buttons::{Kind, button};
+use crate::ui::buttons::{Kind, button, enabled};
+use crate::ui::chip::{glyph, stage_look};
+use crate::ui::icons::icon;
+use crate::ui::path_label::{cut_end, fitted};
+use crate::ui::table;
 use crate::views;
 use crate::vm::apply::{ApplySheet, age};
 use crate::vm::content::{Content, NodeKey, Query};
@@ -37,6 +40,8 @@ use crate::vm::nav::Link;
 use crate::vm::pipeline::{CLOSE_WAIT, CloseStep, KindCount, Pipeline, name};
 use crate::vm::runs::Runs;
 use crate::vm::urls::{self, Urls};
+use crate::vm::verdict::{Go, Level, Next, Verdict, verdict};
+use crate::vm::words::{brand, count, num};
 
 /// How often the window drains engine events: at most 20 redraws a second.
 const POLL: Duration = Duration::from_millis(50);
@@ -61,6 +66,23 @@ pub struct ProjectWindow {
     /// How the last Destination action went, verbatim.
     pub(crate) dest_note: Option<String>,
     pub(crate) mapping_inputs: views::mapping::Inputs,
+    /// The stage whose detail the Overview shows; None follows the run or the next step.
+    pub(crate) stage_pick: Option<Stage>,
+    /// The problems list over the mapping editor is open.
+    pub(crate) mapping_problems: bool,
+    /// The mapping editor is on the layout blocks rather than a type.
+    pub(crate) mapping_blocks: bool,
+    /// The name picker that is open, by its id.
+    pub(crate) mapping_pick: Option<&'static str>,
+    /// (errors, warnings) of the mapping as last checked; None until it has been.
+    pub(crate) mapping_counts: Option<(usize, usize)>,
+    /// The window is too narrow for every column.
+    pub(crate) narrow: bool,
+    pub(crate) mapping_scroll: gpui::ScrollHandle,
+    /// A jump has yet to scroll to the row it opened.
+    pub(crate) mapping_reveal: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Collections whose schema notes are shown in full.
+    pub(crate) dest_open: std::collections::BTreeSet<String>,
     thumbs: Arc<Cache>,
     pub(crate) coverage: Option<Result<Option<Coverage>, String>>,
     pub(crate) kinds: Option<Result<Vec<KindCount>, String>>,
@@ -91,8 +113,7 @@ impl ProjectWindow {
                 .validate(move |new, _| new.chars().count() <= typed.get() + 1)
         });
         let mapping_inputs = views::mapping::Inputs::new(window, cx);
-        let issues_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter by message or kind"));
+        let issues_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search issues"));
         let resolve_note = cx.new(|cx| InputState::new(window, cx).placeholder("Note"));
         // Redraw on typing so the Apply button follows the box. Enter does nothing:
         // applying always takes a click.
@@ -125,6 +146,15 @@ impl ProjectWindow {
             pending_mode: None,
             dest_note: None,
             mapping_inputs,
+            stage_pick: None,
+            mapping_problems: false,
+            mapping_blocks: false,
+            mapping_pick: None,
+            mapping_counts: None,
+            narrow: false,
+            mapping_scroll: Default::default(),
+            mapping_reveal: Default::default(),
+            dest_open: Default::default(),
             thumbs: Arc::default(),
             coverage: None,
             kinds: None,
@@ -155,6 +185,18 @@ impl ProjectWindow {
         this.refresh();
         // Read once at open: the stage cards link their counts to these rows.
         this.read_issues(true);
+        // And the mapping: its errors are part of the verdict.
+        if this.mapping.open() {
+            this.bridge.mapping_open();
+        }
+        // Opens on a given section, for screenshots.
+        #[cfg(debug_assertions)]
+        if let Some(s) = std::env::var("PORTER_SECTION")
+            .ok()
+            .and_then(|v| Section::ALL.into_iter().find(|s| s.label() == v))
+        {
+            this.select(s, cx);
+        }
         this
     }
 
@@ -227,6 +269,7 @@ impl ProjectWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.mapping_pick = None;
         self.mapping.selected_type = ty;
         self.mapping.selected_field = field;
         self.mapping.selected_block = block;
@@ -244,6 +287,8 @@ impl ProjectWindow {
 
     /// Jumps to the mapping row a problem sits on.
     pub(crate) fn mapping_goto(&mut self, to: Target, window: &mut Window, cx: &mut Context<Self>) {
+        self.mapping_blocks = matches!(to, Target::Block(_));
+        self.mapping_reveal.set(true);
         let (ty, field, block) = match to {
             Target::Type(t) => (Some(t), None, None),
             Target::Field(t, f) => (Some(t), Some(f), None),
@@ -431,6 +476,7 @@ impl ProjectWindow {
                 if let Some(e) = self.pipeline.overview_landed(o) {
                     self.runs.push(e);
                 }
+                self.remember_status(cx);
             }
             DataResult::IssueKinds(k) => self.kinds = Some(k),
             DataResult::Coverage(c) => self.coverage = Some(c),
@@ -473,7 +519,13 @@ impl ProjectWindow {
             }
             DataResult::Mapping(r) => {
                 self.mapping.land(r);
-                self.mapping_inputs.fill(&self.mapping, window, cx);
+                if self.mapping.selected_type.is_none() && !self.mapping_blocks {
+                    self.mapping.selected_type =
+                        self.mapping.type_rows().into_iter().next().map(|t| t.name);
+                }
+                self.mapping_counts = Some(self.mapping.counts());
+                self.mapping_inputs.refresh(&self.mapping, window, cx);
+                self.remember_status(cx);
             }
             // Redraw only: `handle`'s caller notifies after every drain.
             DataResult::ThumbReady => {}
@@ -505,6 +557,62 @@ impl ProjectWindow {
         }
     }
 
+    /// Where the project stands; None until it has been read.
+    pub(crate) fn verdict(&self) -> Option<Verdict> {
+        let config = self.bridge.session().config();
+        let host = (!config.destination.adapter.is_empty()).then(|| {
+            host_of(&config.destination.url).unwrap_or_else(|| config.destination.adapter.clone())
+        });
+        let errors = self.mapping_counts.map(|(e, _)| e as u64);
+        verdict(&self.pipeline, host.as_deref(), errors)
+    }
+
+    pub(crate) fn next_step(&mut self, n: Next, window: &mut Window, cx: &mut Context<Self>) {
+        match n {
+            // The detail follows the run.
+            Next::Run(s) => {
+                self.stage_pick = None;
+                self.start(RunPlan::Stage(s, dry()), cx)
+            }
+            Next::Apply | Next::ResumeApply => self.open_apply(cx),
+            Next::Errors => self.follow(Link::severity(Severity::Error), window, cx),
+            Next::Mapping => self.go(Go::Mapping, window, cx),
+            Next::Cancel => self.cancel(cx),
+        }
+    }
+
+    /// Keeps the verdict for the launcher's list.
+    pub(crate) fn go(&mut self, to: Go, window: &mut Window, cx: &mut Context<Self>) {
+        match to {
+            Go::Issues(l) => self.follow(l, window, cx),
+            Go::Mapping => {
+                self.select(Section::Mapping, cx);
+                self.mapping_next_problem(window, cx);
+            }
+        }
+    }
+
+    fn remember_status(&self, cx: &mut Context<Self>) {
+        let (Some(v), Some(ov)) = (self.verdict(), &self.pipeline.overview) else {
+            return;
+        };
+        // Half a verdict is not worth keeping.
+        if v.level == Level::Running || self.mapping_counts.is_none() {
+            return;
+        }
+        let status = crate::recent::Status {
+            level: v.level,
+            title: v.title,
+            errors: ov.open_errors,
+            warnings: ov.open_warnings,
+            mapping: self.mapping_counts.map_or(0, |(e, _)| e as u64),
+            at: chrono::Utc::now().to_rfc3339(),
+        };
+        let dir = self.bridge.session().project().dir().to_path_buf();
+        cx.background_spawn(async move { crate::recent::set_status(&dir, status) })
+            .detach();
+    }
+
     pub(crate) fn start(&mut self, plan: RunPlan, cx: &mut Context<Self>) {
         if let Err(e) = self.start_run(plan) {
             self.runs.push(e);
@@ -514,6 +622,10 @@ impl ProjectWindow {
 
     /// Starts `plan`, or says why not (one run at a time).
     fn start_run(&mut self, plan: RunPlan) -> Result<(), String> {
+        // Tab can still reach the buttons behind a sheet: nothing starts from there.
+        if self.apply.is_some() || self.close_prompt {
+            return Err("close the open sheet first".into());
+        }
         self.pipeline.start(&plan)?;
         self.runs.start_run(describe(&plan));
         self.bridge.run(plan);
@@ -576,55 +688,63 @@ impl ProjectWindow {
     }
 
     fn close_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let theme = cx.theme();
+        let t = tokens(cx);
+        let title = |s: &'static str| {
+            div()
+                .text_size(text::TITLE)
+                .line_height(px(26.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(s)
+        };
         let card = v_flex()
-            .w_128()
-            .p_6()
-            .gap_3()
-            .bg(theme.background)
+            .w(px(460.))
+            .p(space::S6)
+            .gap(space::S3)
+            .bg(t.bg)
             .border_1()
-            .border_color(theme.border)
-            .rounded_lg();
+            .border_color(t.border)
+            .rounded(radius::XL)
+            .shadow_lg();
         let card = if self.closing {
-            card.child(div().text_lg().child("Closing"))
-                .child(div().child(format!(
-                    "cancelling… the window closes once the run stops safely (at most {} s).",
+            card.child(title("Closing")).child(table::muted(
+                format!(
+                    "The window closes once the run stops safely, in {} s at most.",
                     CLOSE_WAIT.as_secs()
-                )))
+                ),
+                cx,
+            ))
         } else if self.close_prompt {
             let url = self.bridge.session().config().destination.url.clone();
-            let host = url::Url::parse(&url)
-                .ok()
-                .and_then(|u| u.host_str().map(str::to_string))
-                .unwrap_or(url);
-            card.child(div().text_lg().child("A load is writing"))
-                .child(div().text_color(theme.danger).child(format!(
-                    "A load is writing to {host}. Cancel it and close the window?"
+            let host = host_of(&url).unwrap_or(url);
+            card.child(title("A load is writing"))
+                .child(div().child(format!(
+                    "Porter is writing to {host}. Cancel the load and close the window?"
                 )))
-                .child(
-                    div()
-                        .text_sm()
-                        .child("It stops at the next safe point and can be resumed."),
-                )
+                .child(table::muted(
+                    "It stops at the next safe point and can be resumed.",
+                    cx,
+                ))
                 .child(
                     h_flex()
+                        .pt(space::S2)
                         .justify_end()
-                        .gap_2()
-                        .child(Button::new("close-keep").label("Keep running").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.close_prompt = false;
-                                cx.notify();
-                            }),
-                        ))
+                        .gap(space::S2)
                         .child(
-                            Button::new("close-cancel")
-                                .danger()
-                                .label("Cancel and close")
-                                .on_click(cx.listener(|this, _, window, cx| {
+                            button("close-keep", Kind::Secondary, "Keep running", cx).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.close_prompt = false;
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                        .child(
+                            button("close-cancel", Kind::Danger, "Cancel and close", cx).on_click(
+                                cx.listener(|this, _, window, cx| {
                                     if this.request_close(true, window, cx) {
                                         window.remove_window();
                                     }
-                                })),
+                                }),
+                            ),
                         ),
                 )
         } else {
@@ -638,115 +758,130 @@ impl ProjectWindow {
         cx.notify();
     }
 
+    /// The title bar: which project, from where to where, how it stands, and the runs.
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx);
         let busy = self.pipeline.busy();
         let session = self.bridge.session();
         let config = session.config();
+        let dir = session.project().dir().display().to_string();
         let name = if config.project.name.is_empty() {
-            session.project().dir().display().to_string()
+            dir.clone()
         } else {
             config.project.name.clone()
         };
         let has_dest = !config.destination.adapter.is_empty();
-        let dest = if has_dest {
+        let route = if has_dest {
+            let to = brand(&config.destination.adapter);
+            let from = brand(&config.source.adapter);
             match host_of(&config.destination.url) {
-                Some(h) => format!("{} · {h}", config.destination.adapter),
-                None => config.destination.adapter.clone(),
+                Some(h) => format!("{from} to {to} at {h}"),
+                None => format!("{from} to {to}"),
             }
         } else {
-            "no destination".into()
+            format!("{}, no destination set", brand(&config.source.adapter))
         };
-        let enabled = |b: gpui::Stateful<gpui::Div>, on: bool| {
-            if on {
-                b
-            } else {
-                b.opacity(0.5).cursor_default()
-            }
-        };
-        let run_all = button("run-all", Kind::Secondary, "Run all", cx);
-        let dry_load = button("dry-load", Kind::Primary, "Load (dry run)", cx);
-        let apply = button("apply-load", Kind::ApplyGhost, "Apply load…", cx);
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .px_4()
-            .py_2()
-            .gap_3()
-            .justify_between()
+        // On the Overview the verdict and its button are on the page itself.
+        let elsewhere = self.section != Section::Overview;
+        let v = self.verdict().filter(|_| elsewhere);
+        let state = v.as_ref().map(|v| {
+            h_flex()
+                .id("verdict")
+                .min_w_0()
+                .h(px(26.))
+                .px(space::S2)
+                .gap(px(6.))
+                .items_center()
+                .rounded(radius::SM)
+                .text_size(text::DENSE)
+                .cursor_pointer()
+                .hover(|d| d.bg(t.hover))
+                .child(glyph(
+                    stage_look(views::overview::level_chip(v.level)),
+                    14.,
+                    &t,
+                ))
+                .child(div().min_w_0().truncate().child(v.title.clone()))
+                .on_click(cx.listener(|this, _, _, cx| this.select(Section::Overview, cx)))
+        });
+        let next = v
+            .and_then(|v| v.next)
+            // Apply has its own button beside this one.
+            .filter(|n| !matches!(n, Next::Apply | Next::ResumeApply))
+            .map(|n| views::overview::next_button("top-next", n, cx));
+        let run_all = enabled(
+            button("run-all", Kind::Secondary, "Run all", cx),
+            !busy,
+            cx.listener(|this, _, _, cx| {
+                this.stage_pick = None;
+                this.start(
+                    RunPlan::All {
+                        keep_going: false,
+                        apply: false,
+                    },
+                    cx,
+                )
+            }),
+        )
+        .tooltip(|window, cx| {
+            Tooltip::new("Runs every stage in order. The load is a dry run.").build(window, cx)
+        });
+        let apply = enabled(
+            button("apply-load", Kind::ApplyGhost, "Apply load\u{2026}", cx),
+            !busy && has_dest,
+            cx.listener(|this, _, _, cx| this.open_apply(cx)),
+        );
+        TitleBar::new()
+            .h(px(48.))
             .bg(t.surface)
-            .border_b_1()
             .border_color(t.border)
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_3()
+                    .h_full()
+                    .items_center()
+                    .gap(space::S3)
+                    .pl(space::S2)
+                    .pr(space::S3)
                     .child(
-                        div()
-                            .flex_shrink()
+                        h_flex()
+                            .id("project")
+                            .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(text::HEADING)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name),
+                            .gap(space::S3)
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(px(280.))
+                                    .truncate()
+                                    .text_size(text::HEADING)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(text::DENSE)
+                                    .text_color(t.muted)
+                                    .child(fitted(route.into(), cut_end)),
+                            )
+                            .tooltip(move |window, cx| Tooltip::new(dir.clone()).build(window, cx)),
                     )
                     .child(
                         h_flex()
-                            .flex_shrink()
-                            .min_w_0()
-                            .gap_1()
-                            .text_size(text::DENSE)
-                            .text_color(t.muted)
-                            .child(div().flex_none().child(config.source.adapter.clone()))
-                            .child(div().flex_none().text_color(t.faint).child("→"))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .when(!has_dest, |d| d.text_color(t.warn))
-                                    .child(dest),
-                            ),
+                            .flex_none()
+                            .gap(space::S2)
+                            .items_center()
+                            // A press here is for the button, not the start of a window drag.
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .children(state)
+                            .children(next)
+                            .child(run_all)
+                            .child(apply),
                     ),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .child(enabled(
-                        if busy {
-                            run_all
-                        } else {
-                            run_all.on_click(cx.listener(|this, _, _, cx| {
-                                this.start(
-                                    RunPlan::All {
-                                        keep_going: false,
-                                        apply: false,
-                                    },
-                                    cx,
-                                )
-                            }))
-                        },
-                        !busy,
-                    ))
-                    .child(enabled(
-                        if busy {
-                            dry_load
-                        } else {
-                            dry_load.on_click(cx.listener(|this, _, _, cx| {
-                                this.start(RunPlan::Stage(Stage::Load, dry()), cx)
-                            }))
-                        },
-                        !busy,
-                    ))
-                    .child(enabled(
-                        if busy || !has_dest {
-                            apply
-                        } else {
-                            apply.on_click(cx.listener(|this, _, _, cx| this.open_apply(cx)))
-                        },
-                        !busy && has_dest,
-                    )),
             )
     }
 
@@ -757,23 +892,17 @@ impl ProjectWindow {
         let session = self.bridge.session();
         let adapter = session.config().destination.adapter.clone();
         let host = sheet.host().map(str::to_string);
-        let section = |title: &'static str| {
-            div()
-                .text_size(text::MICRO)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.muted)
-                .child(title)
-        };
+        let section = table::heading;
         let gates = sheet.gates().into_iter().map(|g| {
             let (mark, color) = if g.pass {
-                ("✓", t.text)
+                ("check", t.text)
             } else {
-                ("✕", t.err)
+                ("x", t.err)
             };
             h_flex()
                 .gap_2()
                 .items_start()
-                .child(div().flex_none().w(px(14.)).text_color(color).child(mark))
+                .child(div().pt(px(2.)).child(icon(mark, 14., color)))
                 .child(
                     v_flex()
                         .min_w_0()
@@ -789,7 +918,10 @@ impl ProjectWindow {
         let warnings = sheet.open_warnings();
         let ack = (warnings > 0).then(|| {
             Checkbox::new("apply-ack")
-                .label(format!("I've reviewed the {warnings} open warnings"))
+                .label(format!(
+                    "I've reviewed the {}",
+                    count(warnings, "open warning")
+                ))
                 .checked(sheet.acked())
                 .on_click(cx.listener(|this, _: &bool, _, cx| {
                     if let Some(s) = &mut this.apply {
@@ -816,20 +948,15 @@ impl ProjectWindow {
                 };
                 v_flex()
                     .gap_1()
-                    .child(section("WILL BE WRITTEN"))
+                    .child(section("Will be written"))
                     .child(
                         div()
                             .text_size(text::DENSE)
                             .text_color(t.muted)
-                            .child(format!(
-                                "From the dry run {} · these are the writes Apply will make",
-                                age(p.at, SystemTime::now())
-                            )),
+                            .child(format!("From the dry run {}", age(p.at, SystemTime::now()))),
                     )
-                    .children(p.counts.iter().map(|(k, n)| row(k.clone(), n.to_string())))
-                    .child(
-                        row("Total".into(), writes.to_string()).font_weight(FontWeight::SEMIBOLD),
-                    )
+                    .children(p.counts.iter().map(|(k, n)| row(k.clone(), num(*n))))
+                    .child(row("Total".into(), num(writes)).font_weight(FontWeight::SEMIBOLD))
             });
         let wont = (!sheet.facts.not_written.is_empty()).then(|| {
             v_flex()
@@ -837,7 +964,7 @@ impl ProjectWindow {
                 .p_2()
                 .rounded(radius::SM)
                 .bg(t.warn_bg)
-                .child(section("NOT WRITTEN"))
+                .child(section("Will not be written"))
                 .children(
                     sheet
                         .facts
@@ -854,20 +981,16 @@ impl ProjectWindow {
                     div()
                         .text_size(text::DENSE)
                         .text_color(t.muted)
-                        .child("There's no confirm field until a fresh dry run exists."),
+                        .child("Run a fresh dry run first; then you can confirm here."),
                 )
-                .child(if self.pipeline.busy() {
-                    button("apply-dry", Kind::Primary, "Run dry run now", cx)
-                        .opacity(0.5)
-                        .cursor_default()
-                } else {
-                    button("apply-dry", Kind::Primary, "Run dry run now", cx).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.apply = None;
-                            this.start(RunPlan::Stage(Stage::Load, dry()), cx);
-                        },
-                    ))
-                })
+                .child(h_flex().child(enabled(
+                    button("apply-dry", Kind::Primary, "Run dry run now", cx),
+                    !self.pipeline.busy(),
+                    cx.listener(|this, _, _, cx| {
+                        this.apply = None;
+                        this.start(RunPlan::Stage(Stage::Load, dry()), cx);
+                    }),
+                )))
                 .into_any_element()
         } else {
             let hint = match &host {
@@ -895,15 +1018,18 @@ impl ProjectWindow {
         let label = if sheet.confirming() {
             "Checking…".to_string()
         } else {
-            format!("Apply {writes} writes")
+            match writes {
+                0 => "Apply".to_string(),
+                n => format!("Apply {}", count(n, "write")),
+            }
         };
         // Red only when it can be pressed; no key binding, and Enter never reaches it.
         let apply = div()
             .id("apply-confirm")
             .flex()
             .items_center()
-            .h(px(32.))
-            .px(px(10.))
+            .h(px(30.))
+            .px(px(12.))
             .rounded(radius::SM)
             .border_1()
             .font_weight(FontWeight::MEDIUM)
@@ -940,6 +1066,7 @@ impl ProjectWindow {
             .border_1()
             .border_color(t.border)
             .rounded(radius::XL)
+            .shadow_lg()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" {
                     this.close_apply(cx);
@@ -952,14 +1079,14 @@ impl ProjectWindow {
                         div()
                             .text_size(text::TITLE)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Apply load to the destination"),
+                            .child("Apply load"),
                     )
                     .child(div().text_size(text::DENSE).text_color(t.muted).child(format!(
-                        "This writes to {} ({adapter}). Re-running updates by source identity, but nothing here is undone automatically.",
+                        "Writes to {} ({adapter}). Applying again updates the same items, but nothing is undone for you.",
                         host.clone().unwrap_or_else(|| sheet.facts.url.clone())
                     ))),
             )
-            .child(v_flex().gap_2().child(section("GATES")).children(gates).children(ack))
+            .child(v_flex().gap_2().child(section("Before you can apply")).children(gates).children(ack))
             .children(will)
             .children(wont)
             .child(confirm)
@@ -977,7 +1104,7 @@ impl ProjectWindow {
                         div()
                             .text_size(text::MICRO)
                             .text_color(t.muted)
-                            .child("⎋ Cancel is the default. Apply has no shortcut."),
+                            .child("Esc cancels."),
                     )
                     .child(h_flex().gap_2().child(cancel).child(apply)),
             );
@@ -1041,6 +1168,13 @@ fn poll(rx: Receiver<UiEvent>, window: &mut Window, cx: &mut Context<ProjectWind
                     this.handle(e, window, cx);
                 }
                 cx.notify();
+                // A hidden window is not redrawn; a resize draws it, for screenshots.
+                #[cfg(debug_assertions)]
+                if std::env::var_os("PORTER_SECTION").is_some() {
+                    let mut s = window.viewport_size();
+                    s.height += px(if s.height < px(800.) { 1. } else { -1. });
+                    window.resize(s);
+                }
             });
             if applied.is_err() {
                 break;
@@ -1051,6 +1185,7 @@ fn poll(rx: Receiver<UiEvent>, window: &mut Window, cx: &mut Context<ProjectWind
 
 impl Render for ProjectWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.narrow = window.viewport_size().width < px(1150.);
         let main: gpui::AnyElement = match self.section.view() {
             View::Overview => views::overview::render(self, cx).into_any_element(),
             View::Content => views::content::render(self, cx).into_any_element(),
@@ -1066,12 +1201,13 @@ impl Render for ProjectWindow {
             .as_ref()
             .map(|s| self.apply_sheet(s, cx).into_any_element());
         let closing = self.close_overlay(cx);
-        let theme = cx.theme();
+        let t = tokens(cx);
         v_flex()
             .relative()
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
+            .bg(t.bg)
+            .text_color(t.text)
+            .text_size(text::BODY)
             .child(self.top_bar(cx))
             .child(
                 h_flex()

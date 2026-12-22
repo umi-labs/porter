@@ -1,21 +1,26 @@
-//! The launcher window: recent projects and "Open folder…".
+//! The launcher window: recent projects with where each stood, and "Open folder…".
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, FontWeight, IntoElement, ParentElement, PathPromptOptions, Render, SharedString,
-    Styled, Window, div, px,
+    Context, FontWeight, IntoElement, MouseButton, ParentElement, PathPromptOptions, Render,
+    SharedString, Styled, Window, div, px,
 };
-use gpui_component::{Root, WindowExt, h_flex, v_flex};
+use gpui_component::{Root, TitleBar, WindowExt, h_flex, v_flex};
 use porter_engine::session::Session;
 
 use crate::recent::{self, RecentProject};
-use crate::theme::{self, radius, text};
+use crate::theme::{self, space, text};
 use crate::ui::buttons::{Kind, button};
-use crate::ui::chip::{Chip, ChipState};
+use crate::ui::chip::{ChipState, glyph, stage_look};
+use crate::ui::icons::icon;
 use crate::ui::path_label::PathLabel;
+use crate::ui::table::{empty, heading, muted};
+use crate::views::overview::level_chip;
+use crate::vm::pipeline::relative_time;
+use crate::vm::words::count;
 
 pub struct Launcher {
     /// Each recent project and whether its folder is gone.
@@ -33,7 +38,15 @@ fn load_recent() -> Vec<(RecentProject, bool)> {
 }
 
 impl Launcher {
-    pub fn new() -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // A project window may have changed where its project stands.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.recent = load_recent();
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             recent: load_recent(),
         }
@@ -97,171 +110,155 @@ impl Launcher {
     }
 }
 
+/// A project's last known state: its verdict, then what is open and how old that is.
+fn status_text(s: &recent::Status) -> (String, String) {
+    let mut open = vec![];
+    if s.errors > 0 {
+        open.push(count(s.errors, "error"));
+    }
+    if s.mapping > 0 {
+        open.push(count(s.mapping, "mapping error"));
+    }
+    // Warnings can wait while there are errors.
+    if open.is_empty() && s.warnings > 0 {
+        open.push(count(s.warnings, "warning"));
+    }
+    open.push(relative_time(&s.at, chrono::Utc::now()));
+    (s.title.clone(), open.join(" · "))
+}
+
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::tokens(cx);
-        let count = self.recent.len();
-        let rows = self.recent.iter().enumerate().map(|(i, (r, missing))| {
-            let path = r.path.clone();
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
-            let initial = name
-                .chars()
-                .next()
-                .unwrap_or('?')
-                .to_uppercase()
-                .to_string();
-            // A plain row, not a Button: a Button has a fixed height that clips two lines.
-            h_flex()
-                .id(("recent", i))
-                .w_full()
-                .min_w_0()
-                .overflow_hidden()
-                .items_center()
-                .gap_3()
-                .px_3()
-                .py_2()
-                .when(i + 1 < count, |d| d.border_b_1().border_color(t.border))
-                .cursor_pointer()
-                .hover(|s| s.bg(t.hover))
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(28.))
-                        .rounded(radius::SM)
-                        .bg(t.panel)
-                        .text_size(text::DENSE)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.muted)
-                        .child(initial),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .w_full()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(name),
-                        )
-                        .child(
-                            PathLabel::new(("recent-path", i), path.display().to_string())
-                                .missing(*missing),
-                        ),
-                )
-                .when(*missing, |d| {
-                    d.child(Chip::new(ChipState::Failed).label("Folder not found"))
-                })
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.open(path.clone(), window, cx)),
-                )
-        });
+        let rows =
+            self.recent.iter().enumerate().map(|(i, (r, missing))| {
+                let path = r.path.clone();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                let state = if *missing {
+                    Some((
+                        ChipState::Failed,
+                        "Folder not found".to_string(),
+                        "Moved or deleted".to_string(),
+                    ))
+                } else {
+                    r.status.as_ref().map(|s| {
+                        let (title, open) = status_text(s);
+                        (level_chip(s.level), title, open)
+                    })
+                };
+                // A plain row, not a Button: a Button has a fixed height that clips two lines.
+                h_flex()
+                    .id(("recent", i))
+                    .w_full()
+                    .flex_none()
+                    .min_w_0()
+                    .items_center()
+                    .gap(space::S6)
+                    .px(space::S3)
+                    .py(px(10.))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.hover))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(name),
+                            )
+                            .child(
+                                PathLabel::new(("recent-path", i), path.display().to_string())
+                                    .missing(*missing),
+                            ),
+                    )
+                    .child(div().w(px(300.)).flex_none().children(state.map(
+                        |(chip, title, open)| {
+                            h_flex()
+                                .items_start()
+                                .gap(space::S2)
+                                .child(div().pt(px(2.)).child(glyph(stage_look(chip), 14., &t)))
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap(px(2.))
+                                        .child(div().truncate().child(title))
+                                        .child(muted(open, cx)),
+                                )
+                        },
+                    )))
+                    .child(icon("chevron-right", 14., t.faint))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.open(path.clone(), window, cx)),
+                    )
+            });
+        let rows: Vec<_> = rows.collect();
 
-        let sidebar = v_flex()
-            .flex_none()
-            .w(px(260.))
-            .h_full()
-            .p_6()
-            .gap_5()
+        let bar = TitleBar::new()
+            .h(px(48.))
             .bg(t.surface)
-            .border_r_1()
             .border_color(t.border)
             .child(
                 h_flex()
+                    .flex_1()
                     .items_center()
-                    .gap(px(10.))
+                    .justify_between()
+                    .pl(space::S2)
+                    .pr(space::S3)
                     .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(36.))
-                            .rounded(px(9.))
-                            .bg(t.text)
-                            .text_color(t.bg)
-                            .text_size(text::HEADING)
-                            .font_weight(FontWeight::BOLD)
-                            .child("P"),
+                        h_flex()
+                            .gap(space::S2)
+                            .items_baseline()
+                            .child(heading("Porter"))
+                            .child(muted(env!("CARGO_PKG_VERSION"), cx)),
                     )
                     .child(
-                        v_flex()
+                        div()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(
-                                div()
-                                    .text_size(text::HEADING)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Porter"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(text::MICRO)
-                                    .text_color(t.muted)
-                                    .child(env!("CARGO_PKG_VERSION")),
+                                button("open-folder", Kind::Primary, "Open folder\u{2026}", cx)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.pick_folder(window, cx)
+                                    })),
                             ),
                     ),
-            )
-            .child(
-                button("open-folder", Kind::Primary, "Open folder…", cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.pick_folder(window, cx))),
-            )
-            .child(
-                div()
-                    .mt_auto()
-                    .text_size(text::DENSE)
-                    .text_color(t.muted)
-                    .child("Each project is a folder with porter.toml and project.db."),
             );
-
         let list = v_flex()
+            .id("recents")
             .flex_1()
-            .min_w_0()
-            .h_full()
-            .px_6()
-            .py_5()
-            .gap_3()
-            .child(
-                div()
-                    .text_size(text::HEADING)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Recent projects"),
-            )
-            .child(if self.recent.is_empty() {
-                div()
-                    .text_color(t.muted)
-                    .child("No recent projects. Open a folder to start.")
-                    .into_any_element()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(space::S6)
+            .gap(space::S3)
+            .child(if rows.is_empty() {
+                empty(
+                    "No projects yet",
+                    "Open a folder that holds a porter.toml. Projects you open are listed here with where they stand.",
+                    cx,
+                )
             } else {
                 v_flex()
                     .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(t.border)
-                    .rounded(radius::MD)
-                    .children(rows)
-                    .into_any_element()
-            })
-            .child(
-                div()
-                    .text_size(text::MICRO)
-                    .text_color(t.muted)
-                    .child("Paths truncate in the middle; hover for the full path."),
-            );
+                    .gap(space::S3)
+                    .child(heading("Recent projects"))
+                    .child(v_flex().w_full().border_t_1().border_color(t.border).children(rows))
+            });
 
-        h_flex()
+        v_flex()
             .size_full()
             .bg(t.bg)
             .text_color(t.text)
             .text_size(text::BODY)
-            .child(sidebar)
+            .child(bar)
             .child(list)
             .children(Root::render_dialog_layer(window, cx))
     }

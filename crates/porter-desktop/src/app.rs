@@ -15,8 +15,8 @@ use crate::launcher::Launcher;
 use crate::project_window::ProjectWindow;
 
 pub fn open_launcher(cx: &mut App) {
-    open_window(cx, "Porter", 880., 560., |_, cx| {
-        cx.new(|_| Launcher::new()).into()
+    open_window(cx, "Porter", 880., 560., |window, cx| {
+        cx.new(|cx| Launcher::new(window, cx)).into()
     });
 }
 
@@ -70,7 +70,12 @@ pub fn activate_project_window(path: &Path, cx: &mut App) -> bool {
 
 pub fn open_project_window(session: Arc<Session>, cx: &mut App) {
     let dir = session.project().dir().to_path_buf();
-    let title = crate::ui::path_label::middle_truncate(&dir.display().to_string(), 80);
+    let title = session.config().project.name.clone();
+    let title = if title.is_empty() {
+        crate::ui::path_label::middle_truncate(&dir.display().to_string(), 80)
+    } else {
+        title
+    };
     let handle = open_window(cx, &title, 1200., 800., move |window, cx| {
         let session = session.clone();
         cx.new(|cx| ProjectWindow::new(session, window, cx)).into()
@@ -94,10 +99,14 @@ fn open_window(
             size(px(w), px(h)),
             cx,
         ))),
+        // The window's own top bar is the title bar; the title still names the window in
+        // the Window menu and Mission Control.
         titlebar: Some(TitlebarOptions {
             title: Some(title.to_string().into()),
-            ..Default::default()
+            appears_transparent: true,
+            traffic_light_position: Some(gpui::point(px(16.), px(17.))),
         }),
+        window_min_size: Some(size(px(w.min(960.)), px(480.))),
         ..Default::default()
     };
     match cx.open_window(options, |window, cx| {

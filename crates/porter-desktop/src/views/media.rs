@@ -6,15 +6,15 @@ use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, img, prelude::FluentBuilder, px, uniform_list,
 };
-use gpui_component::{ActiveTheme, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 
 use super::content::issues_list;
 use super::overview::error;
 use crate::project_window::ProjectWindow;
-use crate::theme::{radius, text, tokens};
+use crate::theme::{radius, space, text, tokens};
 use crate::thumbs::Thumb;
 use crate::ui::path_label::PathLabel;
-use crate::ui::table;
+use crate::ui::table::{self, heading, muted, pair};
 use crate::vm::media::usage_line;
 
 /// Grid columns.
@@ -23,7 +23,6 @@ const COLS: usize = 5;
 const CELL: f32 = 136.0;
 
 pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoElement {
-    let theme = cx.theme();
     let rows = w.media.grid_rows(COLS);
     let grid = uniform_list(
         "media-grid",
@@ -53,14 +52,6 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
     } else {
         None
     };
-    let footer = match w.media.error() {
-        Some(e) => error(e, cx).into_any_element(),
-        None => div()
-            .text_size(text::DENSE)
-            .text_color(tokens(cx).muted)
-            .child(w.media.summary())
-            .into_any_element(),
-    };
     h_flex()
         .size_full()
         .child(
@@ -68,24 +59,26 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .p_2()
-                .gap_2()
+                .px(space::S6)
+                .pt(space::S4)
+                .gap(space::S3)
+                .child(table::page_head("Media", w.media.summary(), cx))
                 .child(div().flex_1().min_h_0().child(match state {
                     Some(s) => s,
                     None => grid.into_any_element(),
-                }))
-                .child(footer),
+                })),
         )
         .child(
             v_flex()
                 .id("media-detail")
-                .w_96()
+                .w(px(340.))
+                .flex_none()
                 .h_full()
                 .overflow_y_scroll()
-                .p_4()
-                .gap_4()
+                .p(space::S4)
+                .gap(space::S4)
                 .border_l_1()
-                .border_color(theme.border)
+                .border_color(tokens(cx).border)
                 .child(detail(w, cx)),
         )
 }
@@ -93,83 +86,83 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
 fn grid_row(w: &mut ProjectWindow, r: usize, cx: &mut Context<ProjectWindow>) -> gpui::AnyElement {
     let items: Vec<_> = w.media.grid_row(r, COLS).to_vec();
     let selected = w.media.selected();
-    let cells: Vec<gpui::AnyElement> = items
-        .into_iter()
-        .enumerate()
-        .map(|(c, row)| {
-            let thumb = w.thumb(&row);
-            let t = tokens(cx);
-            let id = row.id;
-            let picture = match thumb {
-                Some(Thumb::Ready(image)) => img(image)
-                    .max_w(px(CELL - 8.0))
-                    .max_h(px(CELL - 40.0))
-                    .into_any_element(),
-                Some(Thumb::Placeholder(why)) => div()
+    let n = items.len();
+    let cells: Vec<gpui::AnyElement> =
+        items
+            .into_iter()
+            .enumerate()
+            .map(|(c, row)| {
+                let thumb = w.thumb(&row);
+                let t = tokens(cx);
+                let id = row.id;
+                let picture = match thumb {
+                    Some(Thumb::Ready(image)) => img(image)
+                        .max_w_full()
+                        .max_h(px(CELL - 40.0))
+                        .into_any_element(),
+                    Some(Thumb::Placeholder(why)) => div()
+                        .p_1()
+                        .text_size(text::MICRO)
+                        .text_center()
+                        .text_color(t.muted)
+                        .child(why)
+                        .into_any_element(),
+                    None => div()
+                        .text_size(text::MICRO)
+                        .text_color(t.muted)
+                        .child("…")
+                        .into_any_element(),
+                };
+                v_flex()
+                    .id(("media-cell", r * COLS + c))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(CELL))
                     .p_1()
-                    .text_size(text::MICRO)
-                    .text_center()
-                    .text_color(t.muted)
-                    .child(why)
-                    .into_any_element(),
-                None => div()
-                    .text_size(text::MICRO)
-                    .text_color(t.muted)
-                    .child("…")
-                    .into_any_element(),
-            };
-            v_flex()
-                .id(("media-cell", r * COLS + c))
-                .w(px(CELL))
-                .h(px(CELL))
-                .p_1()
-                .gap_1()
-                .border_1()
-                .rounded(radius::SM)
-                .border_color(if selected == Some(id) {
-                    t.accent
-                } else {
-                    t.border
-                })
-                .bg(if selected == Some(id) {
-                    t.accent_bg
-                } else {
-                    t.surface
-                })
-                .child(
-                    div()
-                        .h(px(CELL - 40.0))
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .overflow_hidden()
-                        .child(picture),
-                )
-                .child(
-                    table::cell(("media-name", r * COLS + c), row.filename, table::Col::Flex)
-                        .text_size(text::MICRO),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.media_select(id, cx)))
-                .into_any_element()
-        })
-        .collect();
+                    .gap_1()
+                    .border_1()
+                    .rounded(radius::SM)
+                    .border_color(if selected == Some(id) {
+                        t.accent
+                    } else {
+                        t.border
+                    })
+                    .bg(if selected == Some(id) {
+                        t.panel
+                    } else {
+                        t.surface
+                    })
+                    .child(
+                        div()
+                            .h(px(CELL - 40.0))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .overflow_hidden()
+                            .child(picture),
+                    )
+                    .child(
+                        div().flex_none().px(px(2.)).text_size(text::MICRO).child(
+                            PathLabel::new(("media-name", r * COLS + c), row.filename).plain(),
+                        ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.media_select(id, cx)))
+                    .into_any_element()
+            })
+            .collect();
     h_flex()
         .w_full()
-        .h(px(CELL + 4.0))
-        .gap_1()
+        .h(px(CELL + 8.0))
+        .gap(space::S2)
         .children(cells)
+        // The last row keeps the grid's columns.
+        .children((n..COLS).map(|_| div().flex_1()))
         .into_any_element()
 }
 
 fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElement {
-    let theme = cx.theme();
-    let muted = |t: &str| {
-        div()
-            .text_sm()
-            .text_color(theme.muted_foreground)
-            .child(t.to_string())
-    };
+    let t = tokens(cx);
     let d = match w.media.detail() {
         None if w.media.selected().is_none() => {
             return table::empty(
@@ -183,32 +176,20 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
         Some(Err(e)) => return error(e, cx).into_any_element(),
         Some(Ok(d)) => d,
     };
-    let kv = |k: &str, v: String| {
-        h_flex()
-            .gap_2()
-            .text_sm()
-            .child(
-                div()
-                    .w_24()
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(k.to_string()),
-            )
-            .child(div().min_w_0().child(v))
-    };
-    let heading = |t: &'static str| div().text_lg().child(t);
-    let mut out = v_flex().gap_4();
+    let kv = |k: &'static str, v: String| pair(k, v, cx);
+    let mut out = v_flex().gap(space::S4);
     match &d.media {
         Ok(m) => {
             let size = match (m.width, m.height) {
                 (Some(w), Some(h)) => format!("{w} × {h}"),
-                _ => "unknown".into(),
+                _ => "Unknown".into(),
             };
             out = out
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(text::TITLE)
+                        .text_size(text::HEADING)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(m.filename.clone()),
                 )
                 .child(
@@ -216,16 +197,16 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
                         .gap_1()
                         .child(kv("Type", m.mime.clone()))
                         .child(kv("Size", size))
-                        .child(kv("Alt", m.alt.clone().unwrap_or_else(|| "(none)".into())))
+                        .child(kv("Alt", m.alt.clone().unwrap_or_else(|| "None".into())))
                         .child(kv("Hash", m.hash.clone()))
                         .child(kv(
                             "Source",
                             format!("{} {}", d.source.connector, d.source.source_id),
                         )),
                 )
-                .child(heading("Variants"))
+                .child(heading("Old URLs"))
                 .child(if m.variants.is_empty() {
-                    muted("No old URL.").into_any_element()
+                    muted("No old URL.", cx).into_any_element()
                 } else {
                     v_flex()
                         .gap_1()
@@ -239,21 +220,21 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
                 })
                 .child(heading("Used by"))
                 .child(if m.usages.is_empty() {
-                    muted("Not used by any document.").into_any_element()
+                    muted("Not used by any document.", cx).into_any_element()
                 } else {
                     v_flex()
                         .gap_1()
                         .children(m.usages.iter().map(|u| {
                             let (line, bad) = usage_line(u, w.media.labels());
                             div()
-                                .text_sm()
-                                .when(bad, |d| d.text_color(theme.danger))
+                                .text_size(text::DENSE)
+                                .when(bad, |d| d.text_color(t.err))
                                 .child(line)
                         }))
                         .into_any_element()
                 });
         }
-        Err(e) => out = out.child(div().text_sm().text_color(theme.danger).child(e.clone())),
+        Err(e) => out = out.child(div().text_color(t.err).child(e.clone())),
     }
     if let Some(e) = &w.media.labels_error {
         out = out.child(error(&format!("Could not look up documents: {e}"), cx));

@@ -1,9 +1,10 @@
-//! Long paths truncate in the middle: the head shrinks, the last two segments stay whole,
-//! and the full path is the tooltip.
+//! Long paths and names are cut in the middle: the head shrinks, the last two segments stay
+//! whole while they fit, and the full text is the tooltip.
 
 use gpui::prelude::*;
 use gpui::{
-    App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+    App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, ShapedLine, SharedString,
+    Styled, Window, canvas, div, px,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::tooltip::Tooltip;
@@ -46,13 +47,32 @@ pub fn middle_truncate(path: &str, max_chars: usize) -> String {
     format!("…{second}/{last}")
 }
 
-/// A path that fits its row: mono, the head ellipsised by layout, the tail never.
+/// `s` in at most `max` characters, always: a path keeps its last segments when they fit,
+/// anything else keeps both ends.
+pub fn elide(s: &str, max: usize) -> String {
+    let len = |s: &str| s.chars().count();
+    let cut = middle_truncate(s, max);
+    if len(&cut) <= max {
+        return cut;
+    }
+    let keep = max.saturating_sub(1);
+    let tail = keep / 2;
+    let head: String = s.chars().take(keep - tail).collect();
+    let tail: String = s.chars().skip(len(s) - tail).collect();
+    format!("{head}\u{2026}{tail}")
+}
+
+/// One line of text cut in the middle to the width it is given, whole in the tooltip.
+/// Measured when it is drawn: GPUI's own ellipsis only cuts the end, and gives up in a
+/// row whose width is not fixed.
 #[derive(IntoElement)]
 pub struct PathLabel {
     id: ElementId,
     path: SharedString,
     /// Drawn in the error colour (a folder that is gone).
     missing: bool,
+    /// The surrounding font and colour rather than muted mono: file names.
+    plain: bool,
 }
 
 impl PathLabel {
@@ -61,6 +81,7 @@ impl PathLabel {
             id: id.into(),
             path: path.into(),
             missing: false,
+            plain: false,
         }
     }
 
@@ -68,28 +89,86 @@ impl PathLabel {
         self.missing = missing;
         self
     }
+
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
+    }
+}
+
+fn fit(s: &str, width: Pixels, cut: fn(&str, usize) -> String, window: &Window) -> ShapedLine {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let shape = |s: String| {
+        let run = style.to_run(s.len());
+        window
+            .text_system()
+            .shape_line(s.into(), size, &[run], None)
+    };
+    let one = s.replace('\n', " ");
+    let whole = shape(one.clone());
+    if whole.width <= width {
+        return whole;
+    }
+    // The most characters that fit, by halving.
+    let (mut lo, mut hi) = (1, one.chars().count());
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        if shape(cut(&one, mid)).width <= width {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    shape(cut(&one, lo))
+}
+
+/// One 16px line in the font and colour around it, shortened by `cut` to its width.
+pub fn fitted(text: SharedString, cut: fn(&str, usize) -> String) -> impl IntoElement {
+    canvas(
+        move |b, window, _| fit(&text, b.size.width, cut, window),
+        |b, line, window, cx| {
+            let _ = line.paint(b.origin, b.size.height, window, cx);
+        },
+    )
+    .w_full()
+    .h(px(16.))
+}
+
+/// `s` in at most `max` characters, its end dropped: sentences.
+pub fn cut_end(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.into();
+    }
+    let head: String = s.chars().take(max.saturating_sub(1)).collect();
+    format!("{}\u{2026}", head.trim_end())
 }
 
 impl RenderOnce for PathLabel {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
         let full = self.path.clone();
-        let (head, tail) = split_tail(&self.path);
-        let (head, tail) = (head.to_string(), tail.to_string());
+        // Every URL starts the same: the room goes to what tells them apart.
+        let text = match self.path.split_once("://") {
+            Some((_, rest)) => rest.to_string().into(),
+            None => self.path.clone(),
+        };
         div()
             .id(self.id)
-            .flex()
             .w_full()
             .min_w_0()
-            .overflow_hidden()
-            .font_family(cx.theme().mono_font_family.clone())
-            .text_size(px(11.))
-            .text_color(if self.missing { t.err } else { t.muted })
-            .when(!head.is_empty(), |d| {
-                d.child(div().min_w_0().flex_shrink().truncate().child(head))
+            .h(px(16.))
+            .line_height(px(16.))
+            .when(!self.plain, |d| {
+                d.font_family(cx.theme().mono_font_family.clone())
+                    .text_size(px(11.))
+                    .text_color(t.muted)
             })
-            .child(div().flex_none().whitespace_nowrap().child(tail))
-            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            .when(self.missing, |d| d.text_color(t.err))
+            .child(fitted(text, elide))
+            .when(!full.is_empty(), |d| {
+                d.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            })
     }
 }
 
@@ -153,6 +232,21 @@ mod tests {
     #[test]
     fn a_last_segment_too_long_is_kept_whole() {
         assert_eq!(middle_truncate("/a/bbbb/cccccccccc", 6), "…/cccccccccc");
+    }
+
+    #[test]
+    fn elide_always_fits() {
+        for max in 1..80 {
+            for s in [
+                LONG,
+                "a-very-long-file-name-with-no-slash.jpg",
+                "/a/bbbb/cccccccccc",
+            ] {
+                assert!(elide(s, max).chars().count() <= max, "{s} in {max}");
+            }
+        }
+        assert_eq!(elide("abcdefghij.jpg", 9), "abcd\u{2026}.jpg");
+        assert_eq!(elide("short.jpg", 9), "short.jpg");
     }
 
     #[test]
