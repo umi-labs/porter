@@ -105,11 +105,22 @@ async function storeVersion(
 async function runOn(
   base: { id: string },
   stages: string[],
-  opts: { bin?: string; whileRunning?: (runId: string) => Promise<void>; settings?: Partial<Settings> } = {},
+  opts: {
+    bin?: string;
+    apply?: boolean;
+    whileRunning?: (runId: string) => Promise<void>;
+    settings?: Partial<Settings>;
+  } = {},
 ) {
   const [q] = await conn.db
     .insert(run)
-    .values({ projectId: pid, baseVersionId: base.id, stages, requestedBy: "dev" })
+    .values({
+      projectId: pid,
+      baseVersionId: base.id,
+      stages,
+      apply: opts.apply ?? false,
+      requestedBy: "dev",
+    })
     .returning();
   const r = await claim(conn.db);
   expect(r?.id).toBe(q.id);
@@ -241,6 +252,29 @@ describe("worker", () => {
     expect(existsSync(join(s.scratchDir, r.id))).toBe(false);
     const audit = await conn.db.select().from(auditLog).where(eq(auditLog.targetId, r.id));
     expect(audit.map((a) => a.action)).toContain("run.finish");
+  });
+
+  test("only a real load fetches media bytes; other runs get placeholders of the right size", async () => {
+    const seen = join(tmp, "seen-media");
+    const at = `media/${MEDIA_SHA.slice(0, 2)}/${MEDIA_SHA.slice(2, 4)}/${MEDIA_SHA}`;
+    // $3 is the project dir (--json --project <dir> ...).
+    const bin = fakePorter(`cp "$3/${at}" "${seen}"`);
+    const dry = await runOn(v1, ["analyse"], { bin });
+    expect(dry.run.state).toBe("finished");
+    expect(readFileSync(seen)).toEqual(Buffer.alloc(MEDIA.length));
+    // The placeholder never reaches storage, and the result still lists the media.
+    const chunks: Buffer[] = [];
+    for await (const c of await getStream(keys.media(pid, MEDIA_SHA))) chunks.push(c as Buffer);
+    expect(Buffer.concat(chunks)).toEqual(MEDIA);
+    const kept = await conn.db
+      .select()
+      .from(versionMedia)
+      .where(eq(versionMedia.versionId, dry.run.resultVersionId as string));
+    expect(kept.map((x) => x.sha256)).toEqual([MEDIA_SHA]);
+
+    // load with nothing configured fails in porter, but only after the media was put in place.
+    await runOn(v1, ["load"], { bin, apply: true });
+    expect(readFileSync(seen)).toEqual(MEDIA);
   });
 
   test("malformed line recorded and run continues; unknown events stored", async () => {

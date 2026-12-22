@@ -52,6 +52,56 @@ const s3 = () => (client ??= make(need("S3_ENDPOINT")));
 /** Presigning uses the endpoint clients can reach: the host is part of the signature. */
 const s3Public = () => (publicClient ??= make(process.env.S3_PUBLIC_ENDPOINT || need("S3_ENDPOINT")));
 
+const TRANSIENT = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "ERR_STREAM_PREMATURE_CLOSE",
+  "STORAGE_IDLE",
+]);
+/** Storage is there but struggling: a 5xx (after the SDK's own quick retries), or a connection that broke. */
+const transient = (e: unknown) => {
+  const x = e as { name?: string; message?: string; code?: string; $metadata?: { httpStatusCode?: number } };
+  return (
+    (x?.$metadata?.httpStatusCode ?? 0) >= 500 ||
+    x?.name === "TimeoutError" ||
+    x?.message === "aborted" ||
+    TRANSIENT.has(x?.code ?? "")
+  );
+};
+
+/**
+ * Runs `fn` until it works, for up to `forMs`. For background jobs only (never a web request): when the server's
+ * disk stalls, MinIO takes its drive offline and answers 503 "SlowDownRead" until it recovers, far longer than the
+ * SDK's few quick retries last. `fn` is called again from scratch, so it must be safe to repeat. `stop`: give up now.
+ */
+export async function patient<T>(
+  fn: () => Promise<T>,
+  o: { forMs?: number; everyMs?: number; stop?: () => boolean } = {},
+): Promise<T> {
+  const forMs = o.forMs ?? 5 * 60_000;
+  const start = Date.now();
+  for (;;) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!transient(e) || o.stop?.()) throw e;
+      const err = e as Error;
+      const waited = Date.now() - start;
+      if (waited >= forMs)
+        throw new Error(
+          `the hub's file storage kept failing for ${Math.round(waited / 1000)} s: ${err.name}: ${err.message}`,
+          { cause: e },
+        );
+      console.warn(`storage: ${err.name}: ${err.message}; trying again`);
+      await new Promise((r) => setTimeout(r, o.everyMs ?? 5000));
+    }
+  }
+}
+
 let bucketReady: Promise<void> | undefined;
 /** Creates the bucket if missing, once per process. */
 export function ensureBucket() {
@@ -300,7 +350,7 @@ export async function getStream(key: string, idleMs = 60_000) {
   const arm = () => {
     clearTimeout(t);
     t = setTimeout(() => {
-      const err = new Error(`no data for ${idleMs} ms`);
+      const err = Object.assign(new Error(`no data for ${idleMs} ms`), { code: "STORAGE_IDLE" });
       ctl.abort(err);
       body.destroy(err);
       out.destroy(err);

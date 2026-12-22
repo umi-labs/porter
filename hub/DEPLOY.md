@@ -156,11 +156,13 @@ Browsers PUT upload parts straight to storage, from the hub's origin. Storage th
 
 ### Bundled MinIO
 
-`docker-compose.yml` sets both:
+`docker-compose.yml` sets these:
 
 - `MINIO_API_CORS_ALLOW_ORIGIN=$BETTER_AUTH_URL`. MinIO allows any request header and exposes `ETag` for the origins
   listed.
 - `MINIO_API_STALE_UPLOADS_EXPIRY=168h`, which makes MinIO abort multipart uploads after 7 days.
+- `MINIO_DRIVE_MAX_TIMEOUT=5m`. By default MinIO takes a drive offline once a write stalls for 30 s, and with a single
+  drive that fails every request with "SlowDownRead: Resource requested is unreadable" until the disk recovers.
 
 Then:
 
