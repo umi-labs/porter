@@ -45,63 +45,180 @@ pub(crate) fn pt_to_richtext(blocks: &[Value], cx: &mut PtCx) -> RichText {
             continue;
         }
         flush_lists(&mut run, &mut out);
+        if let Some(found) = images_in(item) {
+            for img in &found.images {
+                image(img, cx, &mut out);
+            }
+            if !found.left_out.is_empty() {
+                let t = ty.unwrap_or("image");
+                cx.warn(
+                    IssueKind::UnmappedField,
+                    format!("{t} in rich text: {} left out", found.left_out.join(", ")),
+                    json!({"type": t, "fields": found.left_out}),
+                );
+            }
+            continue;
+        }
         match ty {
             Some("block") => out.push(styled(item, cx)),
-            Some("image") => {
-                // alt has no slot here; normalise (Task 6) sets Media.alt from the asset's first use.
-                let Some(aref) = asset_ref(item) else {
-                    cx.warn(
-                        IssueKind::MissingMedia,
-                        "image has no asset reference".to_string(),
-                        json!({}),
-                    );
-                    continue;
-                };
-                match (cx.resolve_asset)(aref) {
-                    Some(media) => {
-                        let caption = match item.get("caption") {
-                            Some(Value::String(s)) if !s.is_empty() => Some(RichText {
-                                blocks: vec![RtBlock::Paragraph {
-                                    inlines: vec![Inline::Text {
-                                        text: s.clone(),
-                                        marks: Marks::default(),
-                                    }],
-                                    align: Align::default(),
-                                }],
-                            }),
-                            Some(Value::Array(a)) if !a.is_empty() => Some(pt_to_richtext(a, cx)),
-                            _ => None,
-                        };
-                        out.push(RtBlock::Media {
-                            media,
-                            caption,
-                            align: Align::default(),
-                            width: None,
-                            link: None,
-                        })
-                    }
-                    None => cx.warn(
-                        IssueKind::MissingMedia,
-                        format!("image asset {aref} not found"),
-                        json!({"ref": aref}),
-                    ),
-                }
-            }
             Some(t) => {
                 cx.warn(
                     IssueKind::ConverterMissing,
                     format!("no converter for Portable Text object type {t}"),
                     json!({"type": t}),
                 );
-                out.push(RtBlock::Raw {
-                    html: item.to_string(),
-                });
+                // With no content, all there is to keep is Sanity's own JSON: nothing to show.
+                if filled(item) {
+                    out.push(RtBlock::Raw {
+                        html: item.to_string(),
+                    });
+                }
             }
             None => {}
         }
     }
     flush_lists(&mut run, &mut out);
     RichText { blocks: out }
+}
+
+/// One image object as a media block.
+fn image(item: &Value, cx: &mut PtCx, out: &mut Vec<RtBlock>) {
+    // alt has no slot here; normalise (Task 6) sets Media.alt from the asset's first use.
+    let Some(aref) = asset_ref(item) else {
+        cx.warn(
+            IssueKind::MissingMedia,
+            "image has no asset reference".to_string(),
+            json!({}),
+        );
+        return;
+    };
+    let Some(media) = (cx.resolve_asset)(aref) else {
+        cx.warn(
+            IssueKind::MissingMedia,
+            format!("image asset {aref} not found"),
+            json!({"ref": aref}),
+        );
+        return;
+    };
+    let caption = match item.get("caption") {
+        Some(Value::String(s)) if !s.is_empty() => Some(RichText {
+            blocks: vec![RtBlock::Paragraph {
+                inlines: vec![Inline::Text {
+                    text: s.clone(),
+                    marks: Marks::default(),
+                }],
+                align: Align::default(),
+            }],
+        }),
+        Some(Value::Array(a)) if !a.is_empty() => Some(pt_to_richtext(a, cx)),
+        _ => None,
+    };
+    out.push(RtBlock::Media {
+        media,
+        caption,
+        align: Align::default(),
+        width: None,
+        link: None,
+    });
+}
+
+/// The images a Portable Text object stands for, as plain `image` objects.
+pub(crate) struct Images {
+    pub images: Vec<Value>,
+    /// Filled-in fields that found no place.
+    left_out: Vec<String>,
+}
+
+/// `item` as images: an `image`, a custom type built on one (it has its own image asset), or
+/// an object holding nothing but images with their alt and captions. None for anything else.
+pub(crate) fn images_in(item: &Value) -> Option<Images> {
+    let o = item.as_object()?;
+    if o.get("_type").and_then(Value::as_str) == Some("image") {
+        return Some(Images {
+            images: vec![item.clone()],
+            left_out: vec![],
+        });
+    }
+    let image_ref = |v| asset_ref(v).filter(|r| r.starts_with("image-"));
+    // Fields with content, besides those that describe the image itself.
+    let fields = || {
+        o.iter().filter(|(k, v)| {
+            !k.starts_with('_')
+                && !["asset", "alt", "hotspot", "crop"].contains(&&***k)
+                && filled(v)
+        })
+    };
+    if let Some(own) = image_ref(item) {
+        return Some(Images {
+            images: vec![item.clone()],
+            left_out: fields()
+                .filter(|(k, v)| *k != "caption" && image_ref(v) != Some(own))
+                .map(|(k, _)| k.clone())
+                .collect(),
+        });
+    }
+    let (nested, mut rest): (Vec<_>, Vec<_>) = fields().partition(|(_, v)| image_ref(v).is_some());
+    if !rest.iter().all(|(k, _)| k.starts_with("caption")) {
+        return None;
+    }
+    if nested.is_empty() {
+        // Alt text but no image: a slot nobody filled, reported like any image without one.
+        return o.contains_key("alt").then(|| Images {
+            images: vec![item.clone()],
+            left_out: vec![],
+        });
+    }
+    let mut images = vec![];
+    for (i, (k, v)) in nested.iter().enumerate() {
+        let mut img = (*v).clone();
+        img["_type"] = json!("image");
+        // `imageItem2` goes with `captionTwo`; a lone image takes whichever caption there is.
+        let at = rest
+            .iter()
+            .position(|(c, _)| ordinal(c).is_some() && ordinal(c) == ordinal(k))
+            .or((nested.len() == 1 && !rest.is_empty()).then_some(0));
+        if img.get("caption").is_none_or(|c| !filled(c))
+            && let Some(at) = at
+        {
+            img["caption"] = rest.remove(at).1.clone();
+        }
+        // The object has one alt: it describes the first image.
+        if i == 0
+            && img.get("alt").is_none_or(|a| !filled(a))
+            && let Some(alt) = o.get("alt")
+        {
+            img["alt"] = alt.clone();
+        }
+        images.push(img);
+    }
+    Some(Images {
+        images,
+        left_out: rest.into_iter().map(|(k, _)| k.clone()).collect(),
+    })
+}
+
+/// Holds something: not null, blank, empty, or an object with only `_` keys (an image field
+/// with no image chosen).
+fn filled(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => o.keys().any(|k| !k.starts_with('_')),
+        _ => true,
+    }
+}
+
+/// The number a field name ends in: `image2` and `captionTwo` are both 2.
+fn ordinal(key: &str) -> Option<usize> {
+    let stem = key.trim_end_matches(|c: char| c.is_ascii_digit());
+    if stem.len() < key.len() {
+        return key[stem.len()..].parse().ok();
+    }
+    ["One", "Two", "Three", "Four", "Five", "Six"]
+        .iter()
+        .position(|w| key.ends_with(w))
+        .map(|i| i + 1)
 }
 
 fn flush_lists(run: &mut Vec<ListEntry>, out: &mut Vec<RtBlock>) {
@@ -324,7 +441,11 @@ mod tests {
     fn run(blocks: Vec<Value>) -> (RichText, Vec<PendingIssue>) {
         let mut issues = vec![];
         let rd = |r: &str| (r == "doc-1").then(|| id(1));
-        let ra = |r: &str| (r == "image-abc-1x1-png").then(|| id(2));
+        let ra = |r: &str| match r {
+            "image-abc-1x1-png" => Some(id(2)),
+            "image-def-1x1-png" => Some(id(3)),
+            _ => None,
+        };
         let mut cx = PtCx {
             resolve_doc: &rd,
             resolve_asset: &ra,
@@ -495,6 +616,72 @@ mod tests {
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].kind, IssueKind::MissingMedia);
         assert_eq!(issues[0].severity, Severity::Warning);
+    }
+
+    fn caption(b: &RtBlock) -> Option<String> {
+        match b {
+            RtBlock::Media { caption, .. } => caption.as_ref().map(RichText::plain_text),
+            other => panic!("not media: {other:?}"),
+        }
+    }
+
+    /// A custom type built on `image` is that image, with its own caption; other images and
+    /// captions it holds are named in a warning.
+    #[test]
+    fn pt_custom_image_type_is_an_image() {
+        let own = json!({"_type":"imageItem","alt":"a","asset":{"_ref":"image-abc-1x1-png"},
+            "caption":"Hi","imageItem1":{"_type":"image","asset":{"_ref":"image-abc-1x1-png"}},
+            "imageItem2":{"_type":"image"},"captionTwo":""});
+        let (rt, issues) = run(vec![own.clone()]);
+        assert_eq!(rt.blocks.len(), 1);
+        assert_eq!(caption(&rt.blocks[0]).as_deref(), Some("Hi"));
+        assert!(issues.is_empty(), "{issues:?}");
+
+        let mut extra = own;
+        extra["imageItem2"] = json!({"_type":"image","asset":{"_ref":"image-def-1x1-png"}});
+        let (rt, issues) = run(vec![extra]);
+        assert_eq!(rt.blocks.len(), 1);
+        assert_eq!(issues.len(), 1);
+        assert!(issues[0].message.contains("imageItem2"), "{issues:?}");
+    }
+
+    /// An image slot nobody filled leaves a warning, never its JSON as text.
+    #[test]
+    fn pt_empty_image_slot_is_not_kept_as_text() {
+        let (rt, issues) = run(vec![
+            json!({"_type":"imageItem","_key":"a"}),
+            json!({"_type":"imageItem","_key":"b","alt":"x","caption":"y"}),
+        ]);
+        assert!(rt.blocks.is_empty(), "{rt:?}");
+        let kinds: Vec<_> = issues.iter().map(|i| i.kind).collect();
+        assert_eq!(
+            kinds,
+            [IssueKind::ConverterMissing, IssueKind::MissingMedia]
+        );
+    }
+
+    /// An object holding only images: each becomes an image, captions paired by number.
+    #[test]
+    fn pt_object_of_images_becomes_each_image() {
+        let img = |r: &str| json!({"_type":"image","asset":{"_ref":r}});
+        let (rt, issues) = run(vec![json!({"_type":"pair","alt":"a",
+            "captionTwo":"Second","imageItem1":img("image-abc-1x1-png"),
+            "imageItem2":img("image-def-1x1-png")})]);
+        assert_eq!(rt.blocks.len(), 2);
+        assert_eq!(caption(&rt.blocks[0]), None);
+        assert_eq!(caption(&rt.blocks[1]).as_deref(), Some("Second"));
+        assert!(issues.is_empty(), "{issues:?}");
+        // One image: a plain `caption` is its caption.
+        let (rt, _) = run(vec![
+            json!({"_type":"figure","caption":"C","image":img("image-abc-1x1-png")}),
+        ]);
+        assert_eq!(caption(&rt.blocks[0]).as_deref(), Some("C"));
+        // Anything else in it: not just images, so it stays as it is.
+        let (rt, issues) = run(vec![
+            json!({"_type":"cta","title":"Book","image":img("image-abc-1x1-png")}),
+        ]);
+        assert!(matches!(rt.blocks[0], RtBlock::Raw { .. }));
+        assert_eq!(issues[0].kind, IssueKind::ConverterMissing);
     }
 
     #[test]

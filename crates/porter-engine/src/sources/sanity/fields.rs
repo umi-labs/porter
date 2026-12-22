@@ -1,6 +1,6 @@
 //! Sanity field values → neutral `FieldValue`s, by their shape.
 
-use super::portable_text::{PtCx, pt_to_richtext};
+use super::portable_text::{PtCx, images_in, pt_to_richtext};
 use super::shape::{Shape, asset_ref, shape};
 use crate::html::PendingIssue;
 use indexmap::IndexMap;
@@ -134,11 +134,9 @@ impl Cx<'_> {
     }
 
     fn portable_text(&mut self, items: &[Value]) -> FieldValue {
-        for item in items {
-            if item.get("_type").and_then(Value::as_str) == Some("image")
-                && let Some(aref) = asset_ref(item)
-            {
-                self.record_use(aref, item);
+        for img in items.iter().filter_map(images_in).flat_map(|i| i.images) {
+            if let Some(aref) = asset_ref(&img) {
+                self.record_use(aref, &img);
             }
         }
         let (docs, media) = (self.docs, self.media);
