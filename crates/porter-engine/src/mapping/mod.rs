@@ -203,6 +203,15 @@ impl BlockMap {
             && k.is_none_or(|k| k == kind)
             && md.is_none_or(|md| Some(md) == module)
     }
+
+    /// Still as the seed writes it: matched by module alone, every field mapped to itself.
+    /// A map someone has renamed fields in may leave others out on purpose.
+    fn is_seeded(&self) -> bool {
+        self.r#match.kind.is_none()
+            && self.r#match.module.is_some()
+            && !self.fields.is_empty()
+            && self.fields.iter().all(|(from, to)| from == to)
+    }
 }
 
 /// The kind's kebab-case wire name (`rich-text`, `column`, ...), what `match.kind` names.
@@ -406,7 +415,9 @@ impl MappingConfig {
 /// After normalise: gives each mapped type (`to` set) an identity entry for every field
 /// its normalised documents hold that `[mapping.types.<t>.fields]` doesn't mention at all,
 /// nor any `[[tidy]]` rule's `drop`. Existing entries, drops included, are never changed.
-/// Comments survive (edited through `MappingDoc`). Returns `"<type>.<field>"` per entry added.
+/// Seeded `[[mapping.blocks]]` entries get the same for their blocks' fields; see
+/// [`BlockMap::is_seeded`]. Comments survive (edited through `MappingDoc`). Returns
+/// `"<type>.<field>"` per entry added.
 pub fn top_up_fields(project_dir: &Path, store: &Store) -> Result<Vec<String>> {
     let path = project_dir.join("porter.toml");
     let mut doc = edit::MappingDoc::open(&path)?;
@@ -420,7 +431,11 @@ pub fn top_up_fields(project_dir: &Path, store: &Store) -> Result<Vec<String>> {
         })
         .collect();
     let mut added = vec![];
+    let mut blocks = cfg.mapping.blocks.clone();
     for (_, _, d) in store.items_decodable::<Document>(ItemKind::Document)? {
+        for v in d.fields.values() {
+            top_up_blocks(v, &mut blocks, &tidy_drops, &mut added);
+        }
         let Some(tm) = cfg.mapping.types.get(&d.doc_type) else {
             continue;
         };
@@ -440,11 +455,69 @@ pub fn top_up_fields(project_dir: &Path, store: &Store) -> Result<Vec<String>> {
     if added.is_empty() {
         return Ok(added);
     }
+    for (new, old) in blocks.iter().zip(&cfg.mapping.blocks) {
+        if new.fields != old.fields {
+            doc.set_block(
+                &new.r#match,
+                Some(edit::BlockEdit {
+                    to: new.to.clone(),
+                    fields: new.fields.clone(),
+                }),
+            );
+        }
+    }
     let problems = doc.save();
     if !problems.is_empty() {
         anyhow::bail!("{}", problems.join("; "));
     }
     Ok(added)
+}
+
+/// Gives the seeded map of each block in `v`, at any depth, an identity entry per prop it lacks.
+fn top_up_blocks(
+    v: &FieldValue,
+    maps: &mut [BlockMap],
+    drops: &std::collections::HashSet<&String>,
+    added: &mut Vec<String>,
+) {
+    match v {
+        FieldValue::Layout(bs) => {
+            for b in bs {
+                top_up_block(b, maps, drops, added);
+            }
+        }
+        FieldValue::List(xs) => xs.iter().for_each(|x| top_up_blocks(x, maps, drops, added)),
+        FieldValue::Object(o) => o
+            .values()
+            .for_each(|x| top_up_blocks(x, maps, drops, added)),
+        _ => {}
+    }
+}
+
+fn top_up_block(
+    b: &Block,
+    maps: &mut [BlockMap],
+    drops: &std::collections::HashSet<&String>,
+    added: &mut Vec<String>,
+) {
+    if let Some(m) = maps.iter_mut().find(|m| m.matches(b))
+        && m.is_seeded()
+        && let Some(module) = m.r#match.module.clone()
+    {
+        for k in b.props.keys() {
+            let key = format!("{module}.{k}");
+            if !m.fields.contains_key(k) && !drops.contains(&key) {
+                m.fields.insert(k.clone(), k.clone());
+                added.push(key);
+            }
+        }
+    }
+    for v in b.props.values() {
+        top_up_blocks(v, maps, drops, added);
+    }
+    for c in &b.children {
+        top_up_block(c, maps, drops, added);
+    }
 }
 
 /// Appends `[mapping]` to `<project_dir>/porter.toml` unless it already has a non-empty

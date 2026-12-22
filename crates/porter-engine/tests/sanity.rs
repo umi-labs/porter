@@ -730,6 +730,55 @@ async fn top_up_adds_only_unmentioned_fields() {
     );
 }
 
+/// Seeded block maps get an identity entry for fields the seed never saw; a map with a
+/// renamed field is the user's own and stays as it is, and tidy drops are respected.
+#[tokio::test]
+async fn top_up_adds_new_fields_to_seeded_blocks_only() {
+    let fx = normalised().await;
+    let f = fx.d.path().join("porter.toml");
+    let seeded = porter_engine::config::ProjectConfig::load(&f).unwrap();
+    assert!(seeded.mapping.blocks.is_empty(), "the fixture has no maps");
+    let mut props: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for d in sanity_docs(&fx) {
+        for v in d.fields.values() {
+            if let porter_model::FieldValue::Layout(bs) = v {
+                for b in bs {
+                    let m = b.original.as_ref().unwrap().module.clone();
+                    props.entry(m).or_default().extend(b.props.keys().cloned());
+                }
+            }
+        }
+    }
+    let (hero, acc) = (&props["hero"], &props["accordion"]);
+    let map = |module: &str, from: &str, to: &str| {
+        format!(
+            "[[mapping.blocks]]\nto = \"{module}\"\nmatch = {{ module = \"{module}\" }}\nfields = {{ {from} = \"{to}\" }}\n\n"
+        )
+    };
+    let t = std::fs::read_to_string(&f)
+        .unwrap()
+        .replace("blocks = []\n", "")
+        + "\n# keep me\n"
+        + &map("hero", &hero[0], &hero[0])
+        + &map("accordion", &acc[0], "renamed")
+        + &map("cardCarousel", "title", "title")
+        + "[[tidy]]\nid = \"x\"\nkind = \"merge-blocks\"\nfrom = [\"cardCarousel\"]\ninto = \"cards\"\ndrop = { \"cardCarousel.cards\" = \"not wanted\" }\n";
+    std::fs::write(&f, t).unwrap();
+    let added = porter_engine::mapping::top_up_fields(fx.d.path(), fx.p.store()).unwrap();
+    assert!(!added.is_empty());
+    assert!(added.iter().all(|a| a.starts_with("hero.")), "{added:?}");
+    let cfg = porter_engine::config::ProjectConfig::load(&f).unwrap();
+    let blocks = &cfg.mapping.blocks;
+    for k in hero {
+        assert_eq!(blocks[0].fields.get(k), Some(k));
+    }
+    assert_eq!(blocks[1].fields.len(), 1);
+    assert_eq!(blocks[2].fields.len(), 1);
+    assert!(std::fs::read_to_string(&f).unwrap().contains("# keep me"));
+    let again = porter_engine::mapping::top_up_fields(fx.d.path(), fx.p.store()).unwrap();
+    assert!(again.is_empty(), "{again:?}");
+}
+
 /// R19: a configured pattern giving two documents of one collection the same path is an
 /// error naming both (Payload's unique `path` would reject the second).
 #[tokio::test]
