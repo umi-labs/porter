@@ -156,7 +156,7 @@ export function RunForm({
           )}
           {missing.length > 0 && canSecrets && (
             <Link
-              href={`/p/${slug}/settings#secrets`}
+              href={`/p/${slug}/settings?tab=secrets`}
               className="font-medium text-primary underline-offset-4 hover:underline"
             >
               Add in Settings

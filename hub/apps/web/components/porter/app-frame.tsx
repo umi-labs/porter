@@ -22,6 +22,7 @@ export async function AppFrame({
   tabs,
   version,
   here,
+  wide,
   children,
 }: {
   user: { id: string; name: string; email: string };
@@ -33,6 +34,8 @@ export async function AppFrame({
   version?: number;
   /** A hub-level page highlighted in the sidebar. */
   here?: "people";
+  /** Use the whole window, past PAGE_WIDTH. The page lays its own columns out to suit. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const [projects, staff, jar, remindTwoFactor] = await Promise.all([
@@ -61,7 +64,7 @@ export async function AppFrame({
         />
         <SidebarInset className="min-w-0 bg-transparent">
           <header className="sticky top-0 z-10 border-b bg-background/95 px-4 backdrop-blur-sm sm:px-6">
-            <div className={cn("mx-auto flex min-h-14 w-full items-center gap-2", PAGE_WIDTH)}>
+            <div className={cn("mx-auto flex min-h-14 w-full items-center gap-2", !wide && PAGE_WIDTH)}>
               <SidebarTrigger className="press -ml-2 size-11 pointer-fine:size-8" />
               {crumbs.length > 0 && (
                 <>
@@ -84,7 +87,10 @@ export async function AppFrame({
             </div>
           </header>
           <div
-            className={cn("mx-auto flex w-full flex-col gap-6 px-4 pt-8 pb-16 text-sm sm:px-6", PAGE_WIDTH)}
+            className={cn(
+              "mx-auto flex w-full flex-col gap-6 px-4 pt-8 pb-16 text-sm sm:px-6",
+              !wide && PAGE_WIDTH,
+            )}
           >
             {children}
           </div>
@@ -122,6 +128,7 @@ export function ProjectFrame({
   active,
   version,
   page,
+  wide,
   children,
 }: {
   project: { name: string; slug: string };
@@ -131,6 +138,7 @@ export function ProjectFrame({
   version?: number;
   /** A page below a tab (a run), shown as the last breadcrumb. */
   page?: string;
+  wide?: boolean;
   children: ReactNode;
 }) {
   // Projects / <project> / <tab or page>: the project crumb links back to its overview from any of its pages.
@@ -143,6 +151,7 @@ export function ProjectFrame({
   return (
     <AppFrame
       version={version}
+      wide={wide}
       user={user}
       crumbs={crumbs}
       project={project}
