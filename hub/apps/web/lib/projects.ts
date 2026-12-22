@@ -1,7 +1,6 @@
 import {
   auditLog,
-  member,
-  organization,
+  isStaffUser,
   project,
   projectInvitation,
   projectMember,
@@ -12,7 +11,7 @@ import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { createElement } from "react";
 import { z } from "zod";
 import { html, InviteEmail } from "@/emails/templates";
-import { ensureStaffOrg, staffOrgSlug } from "./auth";
+import { ensureStaffOrg } from "./auth";
 import { envMailer, type Mail, type SendMail } from "./mail";
 import { type Action, type Db, type Role, roleCan } from "./permissions";
 
@@ -169,12 +168,7 @@ export async function getProject(db: Db, actor: Actor, slug: string) {
 
 /** Staff = a member of the staff org. Only staff create projects. */
 export async function isStaff(db: Db, actor: Actor) {
-  const [staff] = await db
-    .select({ id: member.id })
-    .from(member)
-    .innerJoin(organization, eq(organization.id, member.organizationId))
-    .where(and(eq(member.userId, actor.id), eq(organization.slug, staffOrgSlug())));
-  return !!staff;
+  return isStaffUser(db, actor.id);
 }
 
 /** The caller as a staff actor (may manage any project), or 403 if they aren't staff. */

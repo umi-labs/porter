@@ -21,6 +21,7 @@ import { FoundryForm } from "./foundry-form";
 import { InvitationRow, InviteForm, MemberRow } from "./members";
 import { SecretForm } from "./secret-form";
 import { ShareForm } from "./share-form";
+import { SiteRepoForm } from "./site-repo-form";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
   let canShare: boolean;
   let canMembers: boolean;
   let canSecrets: boolean;
+  let canPush: boolean;
   const staff = await isStaff(db, user);
   let ctx: Awaited<ReturnType<typeof access>>;
   try {
@@ -45,6 +47,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
     canShare = roleCan(role, "share");
     canMembers = roleCan(role, "manage_members");
     canSecrets = roleCan(role, "manage_secrets");
+    canPush = roleCan(role, "push");
     if (!canShare && !canMembers && !canSecrets && !staff) notFound();
     if (canSecrets) {
       secrets = await listSecrets(db, user, slug);
@@ -78,6 +81,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
   const sections: [string, string, boolean][] = [
     ["members", "Members and roles", canMembers],
     ["foundry", "Foundry site", staff],
+    ["site-repo", "Payload site repo", staff || canPush],
     ["shares", "Share links", true],
     ["secrets", "Run secrets", true],
   ];
@@ -146,6 +150,47 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
                   sites={foundry?.sites ?? null}
                   taken={foundry?.taken ?? {}}
                 />
+              </Block>
+            )}
+            {(staff || canPush) && (
+              <Block
+                id="site-repo"
+                title="Payload site repo"
+                aside={
+                  <>
+                    Needed for schema check and load on the hub: they read the site’s collections from its
+                    source code. Each run clones this repo and points <code>config_dir</code> at the folder,
+                    so the schema always matches what is on the branch. Leave the branch empty for the repo’s
+                    default.
+                  </>
+                }
+              >
+                {staff ? (
+                  <SiteRepoForm
+                    slug={slug}
+                    current={{
+                      repo: ctx.project.siteRepo,
+                      branch: ctx.project.siteBranch,
+                      dir: ctx.project.siteDir,
+                    }}
+                  />
+                ) : (
+                  // The hub's token can read every repo it was given, so only staff choose which one runs clone.
+                  <p className="m-0 text-muted-foreground">
+                    {ctx.project.siteRepo ? (
+                      <>
+                        <code className="text-xs text-foreground">
+                          {ctx.project.siteRepo}
+                          {ctx.project.siteBranch ? `@${ctx.project.siteBranch}` : ""}
+                        </code>{" "}
+                        (<code className="text-xs">{ctx.project.siteDir ?? "src"}</code>).{" "}
+                      </>
+                    ) : (
+                      "Not set. "
+                    )}
+                    Only Umi staff can change it.
+                  </p>
+                )}
               </Block>
             )}
             <Block

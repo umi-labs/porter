@@ -1,12 +1,13 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import {
   auditLog,
+  isStaffUser,
   issueResolution,
   mediaObject,
   project,
@@ -19,24 +20,31 @@ import {
 } from "@porter-hub/db";
 import {
   commandsFor,
+  configDirOf,
   decryptSecret,
   type Exit,
+  gitEnv,
   KILL_AFTER_MS,
+  parseSiteRepo,
   redactor,
+  SITE_CLONE,
   type Spawned,
   type StageName,
   type StoredEvent,
   secretNameProblem,
   signalGroup,
+  siteConfigDir,
   spawnPorter,
   stripWpDb,
   Tail,
   uploadRefs,
+  withConfigDir,
 } from "@porter-hub/porter";
 import { deleteObject, getStream, keys, putFile } from "@porter-hub/storage/s3";
 import { extractTarZst, packTarZst } from "@porter-hub/storage/tar";
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { type Db, HEARTBEAT_MS, heartbeat, LEASE_MS, notify, type Run } from "./claim";
+import { CloneError, cloneSite } from "./site-repo";
 
 export type Settings = {
   bin: string;
@@ -47,6 +55,10 @@ export type Settings = {
   leaseMs?: number;
   /** Injected in tests (e.g. a heartbeat that never returns). */
   heartbeat?: typeof heartbeat;
+  /** Read-only GitHub token for cloning Payload site repos (default: PORTER_GITHUB_TOKEN). */
+  githubToken?: string;
+  /** Git host the site repos are cloned from (default https://github.com; tests use file://). */
+  gitBase?: string;
 };
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Final = { state: "finished" | "failed" | "cancelled"; exitCode: number | null; error: string | null };
@@ -398,8 +410,78 @@ export async function execute(db: Db, r: Run, s: Settings) {
       }
       values[x.name] = decryptSecret(r.projectId, x.name, x);
     }
-    redact = redactor(values);
+    const token = s.githubToken ?? (process.env.PORTER_GITHUB_TOKEN || undefined);
+    // The token and the header git sends are redacted from everything stored, though neither should ever appear.
+    const auth = token ? gitEnv(token).GIT_CONFIG_VALUE_0.replace("Authorization: Basic ", "") : undefined;
+    redact = redactor({
+      ...values,
+      ...(token && auth ? { PORTER_GITHUB_TOKEN: token, PORTER_GITHUB_AUTH: auth } : {}),
+    });
     const runEnv: Record<string, string> = { ...env, ...values };
+
+    // ---- the Payload site repo: cloned beside the project (never packed), config_dir pointed into it ----
+    // The stored views are judged against the original porter.toml with only config_dir swapped, like the runs.
+    let statusToml = originalToml;
+    const [proj] = await db
+      .select({
+        repo: project.siteRepo,
+        branch: project.siteBranch,
+        dir: project.siteDir,
+        setBy: project.siteRepoSetBy,
+      })
+      .from(project)
+      .where(eq(project.id, r.projectId));
+    const needsSchema =
+      r.stages[0] === "all" || r.stages.some((x) => ["schema-check", "load", "verify"].includes(x));
+    if (proj?.repo) {
+      // Only staff may point runs at a repo the hub's token can read; re-checked here in case they left.
+      if (!proj.setBy || !(await isStaffUser(db, proj.setBy)))
+        return await finish(
+          "failed",
+          null,
+          "the Payload site repo was not set by current staff, so it wasn't cloned; ask a staff member to save it again in Settings",
+        );
+      const site = parseSiteRepo({ repo: proj.repo, branch: proj.branch, dir: proj.dir });
+      if (!site.ok) return await finish("failed", null, `Payload site repo setting: ${site.error}`);
+      let sha: string;
+      try {
+        ({ sha } = await cloneSite({
+          site: site.value,
+          into: join(scratch, SITE_CLONE),
+          token,
+          env,
+          base: s.gitBase,
+        }));
+      } catch (e) {
+        if (e instanceof CloneError) return await finish("failed", null, e.message);
+        throw e;
+      }
+      const cfg = siteConfigDir(site.value.dir);
+      const current = await readFile(join(dir, "porter.toml"), "utf8");
+      await writeFile(join(dir, "porter.toml"), withConfigDir(current, cfg), { mode: 0o600 });
+      statusToml = Buffer.from(withConfigDir(originalToml.toString("utf8"), cfg));
+      const { repo, branch } = site.value;
+      events.push({
+        event: "hub-note",
+        kind: "site-repo",
+        message: `Payload schema from ${repo}@${sha.slice(0, 7)} (${site.value.dir})`,
+        repo,
+        branch,
+        sha,
+        dir: site.value.dir,
+      });
+    } else if (needsSchema) {
+      let cfg: string | null = null;
+      try {
+        cfg = configDirOf(originalToml.toString("utf8"));
+      } catch {} // porter reports a broken porter.toml itself
+      if (cfg && (isAbsolute(cfg) || !existsSync(join(dir, cfg))))
+        events.push({
+          event: "hub-note",
+          kind: "config-dir-missing",
+          message: `destination.config_dir (${cfg}) isn't in the project on the hub; set the Payload site repo in Settings so schema check and load can read the site's collections`,
+        });
+    }
 
     // Issue resolutions made on the hub since the last run: into project.db before any stage, so they hold for
     // this run's stages and ride along in its result. Marked applied only when that result commits.
@@ -439,7 +521,7 @@ export async function execute(db: Db, r: Run, s: Settings) {
     if (last.error) return await finish(o.state, o.exitCode, o.error); // could not even start
 
     // ---- result: pack, upload, then commit the version and the final state in one transaction ----
-    await commitResult(db, r, base, dir, scratch, originalToml, s.bin, env, o, resolved, {
+    await commitResult(db, r, base, dir, scratch, originalToml, statusToml, s.bin, env, o, resolved, {
       note: events.push,
       insertIn: events.insertIn,
       holdLease,
@@ -510,6 +592,7 @@ async function commitResult(
   dir: string,
   scratch: string,
   originalToml: Buffer,
+  statusToml: Buffer,
   bin: string,
   env: Record<string, string>,
   final: Final,
@@ -587,8 +670,9 @@ async function commitResult(
     () => "unknown",
   );
   // The stored stage views (`stage_views`) are judged against the porter.toml the snapshot carries, so they match
-  // what porter shows after a pull (a stage run without wp-db reads stale there too).
-  await writeFile(join(dir, "porter.toml"), originalToml, { mode: 0o600 });
+  // what porter shows after a pull (a stage run without wp-db reads stale there too). The one exception is the
+  // site repo's config_dir, which every hub run swaps in the same way: judged with it, so hub runs aren't stale.
+  await writeFile(join(dir, "porter.toml"), statusToml, { mode: 0o600 });
   const summary = await execFileP(bin, ["--json", "--project", dir, "status"], quiet).then(
     (x) => {
       try {

@@ -65,6 +65,21 @@ export const project = pgTable(
     foundryRef: text("foundry_ref"),
     /** That site's page in Foundry hub. */
     foundryUrl: text("foundry_url"),
+    /**
+     * The Payload site's GitHub repo (`owner/name`). Runs clone it and point `[destination] config_dir` at
+     * `siteDir` inside it, so schema check and load read the deployed site's collections. Null: not set.
+     */
+    siteRepo: text("site_repo"),
+    /** Branch to clone; null = the repo's default branch. */
+    siteBranch: text("site_branch"),
+    /** Folder in the repo holding the Payload source (what config_dir points at); null = `src`. */
+    siteDir: text("site_dir"),
+    /**
+     * Who saved the site repo setting, and when. Only staff may set it (the token can read every Umi repo), and
+     * the worker re-checks that this user is still staff before cloning.
+     */
+    siteRepoSetBy: text("site_repo_set_by").references(() => user.id, { onDelete: "set null" }),
+    siteRepoSetAt: timestamp("site_repo_set_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

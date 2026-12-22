@@ -51,8 +51,10 @@ CMD ["node", "apps/web/server.js"]
 
 # ---- worker: claims runs and spawns porter; daily retention ----
 FROM node:24-bookworm-slim AS worker
-# procps: the worker reads process groups and names with `ps`.
-RUN apt-get update && apt-get install -y --no-install-recommends procps && rm -rf /var/lib/apt/lists/*
+# procps: the worker reads process groups and names with `ps`. git + ca-certificates: runs clone the Payload
+# site repo (Settings → Payload site repo) over https.
+RUN apt-get update && apt-get install -y --no-install-recommends procps git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 # `porter`, short on purpose: Linux truncates a process name (comm) to 15 chars and the worker matches on it.
 COPY --from=porter /usr/local/bin/porter /usr/local/bin/porter
 ENV NODE_ENV=production PORTER_BIN=porter \
