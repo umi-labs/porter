@@ -10,6 +10,7 @@ use crate::config::ConnectorConfig;
 use crate::html::PendingIssue;
 use crate::mapping::paths::{PathCx, render};
 use crate::mapping::transforms::slugify;
+use crate::report::content;
 use crate::sources::wordpress::analyse::is_file;
 use crate::stage::StageCtx;
 use crate::url::normalise_url;
@@ -81,8 +82,8 @@ struct Entry<'a> {
     ty: String,
     doc: &'a Value,
     status: DocStatus,
-    /// A draft exists beside the published version.
-    has_draft: bool,
+    /// The draft beside the published version.
+    draft: Option<&'a Value>,
 }
 
 fn entries(ex: &Export) -> Vec<Entry<'_>> {
@@ -118,13 +119,76 @@ fn entries(ex: &Export) -> Vec<Entry<'_>> {
             };
             Some(Entry {
                 ty: text(doc, "_type").unwrap_or_default().to_string(),
-                has_draft: status == DocStatus::Published && draft.is_some(),
+                draft: draft.filter(|_| status == DocStatus::Published),
                 sid,
                 doc,
                 status,
             })
         })
         .collect()
+}
+
+/// `v` without the keys Sanity changes by itself.
+fn authored(v: &Value) -> Value {
+    match v {
+        Value::Object(o) => o
+            .iter()
+            .filter(|(k, _)| !k.starts_with('_') || matches!(k.as_str(), "_type" | "_ref"))
+            .map(|(k, v)| (k.clone(), authored(v)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        Value::Array(a) => a.iter().map(authored).collect(),
+        v => v.clone(),
+    }
+}
+
+/// A draft beside the published version: a warning saying what it changes, or an info when it
+/// changes nothing.
+fn draft_issue(e: &Entry, draft: &Value, label: &str) -> PendingIssue {
+    let slug = |d: &Value| d.pointer("/slug/current").cloned();
+    let keys: BTreeSet<&String> = [e.doc, draft]
+        .into_iter()
+        .filter_map(Value::as_object)
+        .flat_map(|o| o.keys())
+        .filter(|k| !k.starts_with('_'))
+        .collect();
+    let changed: Vec<&String> = keys
+        .into_iter()
+        .filter(|k| match k.as_str() {
+            "slug" => slug(e.doc) != slug(draft),
+            k => e.doc.get(k).map(authored) != draft.get(k).map(authored),
+        })
+        .collect();
+    let edited = date(draft, "_updatedAt");
+    let mut details = json!({
+        "draft": format!("drafts.{}", e.sid),
+        "check": content::DRAFT,
+        "changed": changed,
+        "edited": edited.map(|d| d.format("%Y-%m-%d").to_string()),
+        "older": edited < date(e.doc, "_updatedAt"),
+    });
+    if slug(e.doc) != slug(draft) {
+        details["new_slug"] = json!(slug(draft));
+    }
+    let (severity, message) = if changed.is_empty() {
+        (
+            Severity::Info,
+            format!("{label} has a draft in Sanity that changes nothing"),
+        )
+    } else {
+        (
+            Severity::Warning,
+            format!(
+                "{label} has unpublished changes in Sanity; only the published version is loaded"
+            ),
+        )
+    };
+    PendingIssue {
+        kind: IssueKind::UnmappedField,
+        severity,
+        message,
+        details,
+    }
 }
 
 /// `title_field` (per type) when it holds text, else the first of title/name/heading/label.
@@ -233,17 +297,8 @@ fn normalise(ctx: &StageCtx) -> Result<()> {
             label: format!("{} \"{title}\"", e.ty),
             issues: vec![],
         };
-        if e.has_draft {
-            let msg = format!(
-                "{} has unpublished changes in Sanity; only the published version is loaded",
-                cx.label
-            );
-            cx.issues.push(PendingIssue {
-                kind: IssueKind::UnmappedField,
-                severity: Severity::Warning,
-                message: msg,
-                details: json!({"draft": format!("drafts.{}", e.sid)}),
-            });
+        if let Some(draft) = e.draft {
+            cx.issues.push(draft_issue(e, draft, &cx.label));
         }
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             let seo = seo_of(e.doc, &mut cx);
@@ -330,7 +385,12 @@ fn normalise(ctx: &StageCtx) -> Result<()> {
                     kind: IssueKind::UnresolvedRelation,
                     severity: Severity::Warning,
                     message: format!("{label}: path pattern didn't render: {why}"),
-                    details: json!({"pattern": p}),
+                    details: json!({
+                        "pattern": p,
+                        "check": content::ADDRESS,
+                        // `no field "country"`: the name is all an editor needs.
+                        "missing": why.split_once("no field \"").map_or(why.as_str(), |w| w.1.trim_end_matches('"')),
+                    }),
                 }),
             }
         }
@@ -677,7 +737,7 @@ mod tests {
             ty: "t".into(),
             doc: &doc,
             status: DocStatus::Published,
-            has_draft: false,
+            draft: None,
         };
         assert_eq!(title_of(&e, Some("headline")), "H");
         assert_eq!(title_of(&e, Some("empty")), "T");
