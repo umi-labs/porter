@@ -872,6 +872,11 @@ async fn skip_list_leaves_items_out_and_reports_them() {
         !seen.iter().any(|s| s == "hb-2" || s == "hb-new"),
         "{seen:?}"
     );
+    // Gone from the source on a later run: still listed by name, not as a blank row.
+    let gone = skipped.iter().find(|s| s.kind == "config").unwrap();
+    fx.p.store().soft_delete(gone.item.unwrap()).unwrap();
+    let after = porter_engine::report::collect_skipped(&fx.p).unwrap();
+    assert!(after.contains(gone));
 }
 
 #[tokio::test]

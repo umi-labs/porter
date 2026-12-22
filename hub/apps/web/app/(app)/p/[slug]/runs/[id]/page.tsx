@@ -94,8 +94,8 @@ export default async function RunPage({ params }: { params: Promise<{ slug: stri
             </>
           ) : (
             <>
-              ; download{" "}
-              <Link href={`/p/${slug}/reports/skipped.html`} className="underline underline-offset-4">
+              ; see{" "}
+              <Link href={`/p/${slug}/skipped`} className="underline underline-offset-4">
                 the latest list
               </Link>
             </>

@@ -34,11 +34,14 @@ export function FilterBar({
   fields,
   group,
   end,
+  shallow,
 }: {
   fields: FilterField[];
   group?: { options: { value: string; label: string }[] };
   /** Extra controls on the right (e.g. the URL view switcher). */
   end?: ReactNode;
+  /** The rows are already in the browser: change the address without asking the server for the page again. */
+  shallow?: boolean;
 }) {
   const router = useRouter();
   const path = usePathname();
@@ -54,7 +57,9 @@ export function FilterBar({
       else next.delete(k);
     }
     const qs = next.toString();
-    start(() => router.push(qs ? `${path}?${qs}` : path, { scroll: false }));
+    const to = qs ? `${path}?${qs}` : path;
+    if (shallow) window.history.replaceState(null, "", to);
+    else start(() => router.push(to, { scroll: false }));
   };
   const listOf = (k: string) => (sp.get(k) ?? "").split(",").filter(Boolean);
   const active = fields.filter((f) =>

@@ -59,7 +59,7 @@ export async function AppFrame({
           who={user.name || user.email}
           role={role}
         />
-        <SidebarInset className="bg-transparent">
+        <SidebarInset className="min-w-0 bg-transparent">
           <header className="sticky top-0 z-10 border-b bg-background/95 px-4 backdrop-blur-sm sm:px-6">
             <div className={cn("mx-auto flex min-h-14 w-full items-center gap-2", PAGE_WIDTH)}>
               <SidebarTrigger className="press -ml-2 size-11 pointer-fine:size-8" />

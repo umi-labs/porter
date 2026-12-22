@@ -94,5 +94,5 @@ describe("readIssues", () => {
 
 test("reportTitle names known reports and tidies unknown ones", () => {
   expect(reportTitle("flow.json")).toBe("Content flow");
-  expect(reportTitle("my_report.json")).toBe("my report");
+  expect(reportTitle("my_report.json")).toBe("My report");
 });
