@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use gpui::prelude::*;
 use gpui::{
-    AppContext, Context, Entity, EntityId, FontWeight, InteractiveElement, IntoElement,
+    AppContext, Context, Entity, EntityId, Focusable, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -22,6 +22,7 @@ use super::overview::error;
 use crate::project_window::{ProjectWindow, dry};
 use crate::theme::{ROW_TABLE, radius, space, tabular, text, tokens};
 use crate::ui::buttons::{Kind, button, enabled};
+use crate::ui::focus::{ring, tabbable};
 use crate::ui::path_label::{cut_end, fitted};
 use crate::ui::table::{self, Col, heading, muted};
 use crate::vm::mapping::{
@@ -233,13 +234,13 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
         notes = notes.child(problems(w, errors, warnings, cx));
     }
     // Blocks have their own page: they belong to no one type.
-    let mut right = v_flex()
-        .id("mapping-detail")
-        .track_scroll(&w.mapping_scroll)
+    let mut right = w
+        .areas
+        .mapping
+        .wrap("mapping-detail", v_flex())
         .flex_1()
         .min_w_0()
         .h_full()
-        .overflow_y_scroll()
         .pl(space::S6)
         .pb(space::S6)
         .gap(space::S6);
@@ -266,12 +267,13 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
             cx,
         ))
     };
-    let left = v_flex()
-        .id("mapping-types")
+    let left = w
+        .areas
+        .types
+        .wrap("mapping-types", v_flex())
         .w(px(if w.narrow { 220. } else { 280. }))
         .flex_none()
         .h_full()
-        .overflow_y_scroll()
         .pr(space::S3)
         .border_r_1()
         .border_color(t.border)
@@ -365,10 +367,10 @@ fn problems(
         let mut on_rows = m.problems();
         on_rows.sort_by_key(|p| !p.error);
         let more = on_rows.len().saturating_sub(MAX_LISTED);
-        v_flex()
-            .id("map-problem-list")
+        w.areas
+            .problems
+            .wrap("map-problem-list", v_flex())
             .max_h(px(260.))
-            .overflow_y_scroll()
             .border_t_1()
             .border_color(t.border)
             // Those with no row have nowhere to jump to; they come first, whole.
@@ -508,6 +510,7 @@ fn types_list(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                         .text_color(t.muted)
                         .child(num(r.count as u64)),
                 )
+                .map(|d| tabbable(d, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.mapping_blocks = false;
                     this.mapping_select(Some(name.clone()), None, None, window, cx)
@@ -538,6 +541,7 @@ fn types_list(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                         .text_color(t.muted)
                         .child(num(rows.len() as u64)),
                 )
+                .map(|d| tabbable(d, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.mapping_blocks = true;
                     let ty = this.mapping.selected_type.clone();
@@ -714,7 +718,7 @@ fn blocks_table(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl Into
 /// is laid out is it known where it is.
 fn drawer(w: &ProjectWindow, cx: &Context<ProjectWindow>) -> gpui::Div {
     let t = tokens(cx);
-    let (scroll, reveal) = (w.mapping_scroll.clone(), w.mapping_reveal.clone());
+    let (scroll, reveal) = (w.areas.mapping.scroll.clone(), w.mapping_reveal.clone());
     v_flex()
         .child(
             canvas(
@@ -821,8 +825,14 @@ fn line(
         )
         .child(
             div()
+                .relative()
                 .flex_1()
                 .min_w_0()
+                // The box has its own focus border; this only scrolls to it.
+                .child(ring(gpui::transparent_black(), {
+                    let input = input.clone();
+                    move |window, cx| input.focus_handle(cx).is_focused(window)
+                }))
                 .child(Input::new(input).when(unsaved, |i| {
                     i.suffix(
                         div()

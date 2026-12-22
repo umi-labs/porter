@@ -194,6 +194,11 @@ impl Media {
         (self.rows.len() as u64) < self.total
     }
 
+    /// How many items are loaded.
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
     /// How many grid rows `cols` columns make of what is loaded.
     pub fn grid_rows(&self, cols: usize) -> usize {
         self.rows.len().div_ceil(cols.max(1))

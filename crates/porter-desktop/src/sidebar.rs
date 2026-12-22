@@ -8,6 +8,7 @@ use porter_model::Severity;
 
 use crate::project_window::ProjectWindow;
 use crate::theme::{ROW_SIDEBAR, radius, space, text, tokens};
+use crate::ui::focus::tabbable;
 use crate::ui::icons::icon;
 use crate::ui::table;
 
@@ -167,6 +168,7 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                 .children(
                     b.map(|b| table::level_count(b.level, b.count, cx).text_size(text::MICRO)),
                 )
+                .map(|d| tabbable(d, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.select(s, cx)))
         }))
 }

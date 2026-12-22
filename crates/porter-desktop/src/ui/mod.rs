@@ -4,6 +4,7 @@
 
 pub mod buttons;
 pub mod chip;
+pub mod focus;
 pub mod icons;
 pub mod path_label;
 pub mod table;

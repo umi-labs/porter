@@ -122,3 +122,9 @@ OK). The build machine has no display, so **nothing below has been run**; every 
 | Opening the same project twice activates the existing window | not yet run (needs a display) |
 | Cmd-Q and window close during a run cancel it | not yet run (needs a display) |
 | `open target/packager/Porter.app` launches (after the `xattr` step) | launches and quits cleanly (2026-11-19, cargo-packager build, arm64) |
+
+## Keyboard
+
+Tab and Shift-Tab move between controls, Enter or Space presses the one with the ring. The long lists (issues, content, media, URLs, runs) are one stop each: the arrow keys, Page Up, Page Down, Home and End move inside them. On an issue, Space ticks it and Enter goes to its item; in the content tree, Right opens a row and Left closes it. Apply itself only takes a click, on purpose.
+
+New controls get this from `ui/focus.rs`: `tabbable` for anything clickable that is not a `button`, `Nav` for a `uniform_list`, `Area` for a part of a screen that scrolls, `modal` for a sheet.

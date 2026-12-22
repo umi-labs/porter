@@ -81,10 +81,10 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
     } else {
         results(w, cx)
     };
-    v_flex()
-        .id("destination")
+    w.areas
+        .destination
+        .wrap("destination", v_flex())
         .size_full()
-        .overflow_y_scroll()
         .px(space::S6)
         .py(space::S4)
         .gap(space::S6)

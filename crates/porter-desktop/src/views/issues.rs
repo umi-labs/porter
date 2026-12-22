@@ -14,6 +14,7 @@ use super::overview::error;
 use crate::project_window::ProjectWindow;
 use crate::theme::{radius, space, tabular, text, tokens};
 use crate::ui::buttons::{Kind, button};
+use crate::ui::focus::ring;
 use crate::ui::icons::icon;
 use crate::ui::table::{self, Col, muted, toggle};
 use crate::vm::issues::{Choice, Status, kind_label};
@@ -86,12 +87,13 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
         );
 
     let by_stage = s.stage.is_some() || s.kind.is_some();
-    let mut rail = v_flex()
-        .id("issue-kinds")
+    let mut rail = w
+        .areas
+        .kinds
+        .wrap("issue-kinds", v_flex())
         .w(px(232.))
         .flex_none()
         .h_full()
-        .overflow_y_scroll()
         .gap(px(1.))
         .pr(space::S4)
         .child(
@@ -159,10 +161,10 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
     } else {
         // ponytail: filters the whole list per paint; cache the visible ids if a project
         // holds 100k+ issues.
-        uniform_list(
+        let list = uniform_list(
             "issues-table",
             n,
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                 let t = tokens(cx);
                 let visible = this.issues.visible();
                 range
@@ -170,15 +172,22 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                         let it = *visible.get(i)?;
                         let (id, item) = (it.id, it.item);
                         let picked = this.issues.is_selected(id);
+                        let here = this.navs.issues.on(i, n, window);
                         Some(
                             table::row(("issue-row", i), picked, cx)
-                                .child(div().w(px(20.)).flex_none().child(
-                                    Checkbox::new(("pick", i)).checked(picked).on_click(
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.issues_filters(|s| s.toggle(id), cx)
-                                        }),
+                                .when(here, |d| d.child(ring(t.accent, |_, _| true)))
+                                .child(
+                                    div().w(px(20.)).flex_none().child(
+                                        // Space on the row ticks it.
+                                        Checkbox::new(("pick", i))
+                                            .tab_stop(false)
+                                            .checked(picked)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.navs.issues.at = i;
+                                                this.issues_filters(|s| s.toggle(id), cx)
+                                            })),
                                     ),
-                                ))
+                                )
                                 .child(
                                     div()
                                         .w(px(16.))
@@ -220,8 +229,29 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
             }),
         )
         // Its parent is a plain block, where flex_1 gives the list no height and no rows.
-        .size_full()
-        .into_any_element()
+        .size_full();
+        // Space ticks the row, Enter goes to its item.
+        w.navs
+            .issues
+            .wrap(
+                list,
+                n,
+                1,
+                |w| &mut w.navs.issues,
+                |w, i, key, cx| {
+                    let Some((id, item)) = w.issues.visible().get(i).map(|it| (it.id, it.item))
+                    else {
+                        return;
+                    };
+                    match (key, item) {
+                        ("space", _) => w.issues_filters(|s| s.toggle(id), cx),
+                        ("enter", Some(item)) => w.issues_jump(item, cx),
+                        _ => {}
+                    }
+                },
+                cx,
+            )
+            .into_any_element()
     };
     let mut cols = vec![("", Col::Fixed(16.))];
     if !one_kind {

@@ -32,6 +32,8 @@ gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 gpui-component = "=0.5.1"
 
 [dev-dependencies]
+# The same version, plus a window that tests can press keys in.
+gpui = { version = "=0.2.2", features = ["test-support"] }
 tempfile.workspace = true
 
 # `cargo build --release -p porter-desktop && cargo packager -p porter-desktop --release`

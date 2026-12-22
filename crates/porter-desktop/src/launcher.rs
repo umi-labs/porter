@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, FontWeight, IntoElement, MouseButton, ParentElement, PathPromptOptions, Render,
-    SharedString, Styled, Window, div, px,
+    Context, FocusHandle, FontWeight, IntoElement, MouseButton, ParentElement, PathPromptOptions,
+    Render, SharedString, Styled, Subscription, Window, div, px,
 };
 use gpui_component::{Root, TitleBar, WindowExt, h_flex, v_flex};
 use porter_engine::session::Session;
@@ -15,6 +15,7 @@ use crate::recent::{self, RecentProject};
 use crate::theme::{self, space, text};
 use crate::ui::buttons::{Kind, button};
 use crate::ui::chip::{ChipState, glyph, stage_look};
+use crate::ui::focus::{self, Area, tabbable};
 use crate::ui::icons::icon;
 use crate::ui::path_label::PathLabel;
 use crate::ui::table::{empty, heading, muted};
@@ -25,6 +26,8 @@ use crate::vm::words::count;
 pub struct Launcher {
     /// Each recent project and whether its folder is gone.
     recent: Vec<(RecentProject, bool)>,
+    list: Area,
+    home: (FocusHandle, Subscription),
 }
 
 fn load_recent() -> Vec<(RecentProject, bool)> {
@@ -49,6 +52,8 @@ impl Launcher {
         .detach();
         Self {
             recent: load_recent(),
+            list: Area::default(),
+            home: focus::home(window, cx),
         }
     }
 
@@ -197,6 +202,7 @@ impl Render for Launcher {
                         },
                     )))
                     .child(icon("chevron-right", 14., t.faint))
+                    .map(|d| tabbable(d, cx))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open(path.clone(), window, cx)),
                     )
@@ -232,11 +238,11 @@ impl Render for Launcher {
                             ),
                     ),
             );
-        let list = v_flex()
-            .id("recents")
+        let list = self
+            .list
+            .wrap("recents", v_flex())
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .p(space::S6)
             .gap(space::S3)
             .child(if rows.is_empty() {
@@ -254,6 +260,7 @@ impl Render for Launcher {
             });
 
         v_flex()
+            .track_focus(&self.home.0)
             .size_full()
             .bg(t.bg)
             .text_color(t.text)

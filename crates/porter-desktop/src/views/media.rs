@@ -4,7 +4,7 @@
 
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, img, prelude::FluentBuilder, px, uniform_list,
+    Window, div, img, prelude::FluentBuilder, px, uniform_list,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -13,28 +13,45 @@ use super::overview::error;
 use crate::project_window::ProjectWindow;
 use crate::theme::{radius, space, text, tokens};
 use crate::thumbs::Thumb;
+use crate::ui::focus::ring;
 use crate::ui::path_label::PathLabel;
 use crate::ui::table::{self, heading, muted, pair};
 use crate::vm::media::usage_line;
 
 /// Grid columns.
 // ponytail: fixed; derive from the pane width if narrow windows clip.
-const COLS: usize = 5;
+pub const COLS: usize = 5;
 const CELL: f32 = 136.0;
+/// The width of the pane beside the grid.
+const DETAIL: f32 = 340.0;
 
 pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoElement {
     let rows = w.media.grid_rows(COLS);
     let grid = uniform_list(
         "media-grid",
         rows,
-        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+        cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
             if let Some(last) = range.end.checked_sub(1) {
                 this.media_pump(last, COLS);
             }
-            range.map(|r| grid_row(this, r, cx)).collect::<Vec<_>>()
+            range
+                .map(|r| grid_row(this, r, window, cx))
+                .collect::<Vec<_>>()
         }),
     )
     .size_full();
+    let grid = w.navs.media.wrap(
+        grid,
+        w.media.len(),
+        COLS,
+        |w| &mut w.navs.media,
+        |w, i, _, cx| {
+            if let Some(id) = w.media.grid_row(i, 1).first().map(|r| r.id) {
+                w.media_select(id, cx)
+            }
+        },
+        cx,
+    );
     // Nothing to put in the grid: the pane says why.
     let state: Option<gpui::AnyElement> = if let Some(e) = w.media.error() {
         Some(error(e, cx).into_any_element())
@@ -71,7 +88,7 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
         .child(
             v_flex()
                 .id("media-detail")
-                .w(px(340.))
+                .w(px(DETAIL))
                 .flex_none()
                 .h_full()
                 .overflow_y_scroll()
@@ -83,74 +100,86 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
         )
 }
 
-fn grid_row(w: &mut ProjectWindow, r: usize, cx: &mut Context<ProjectWindow>) -> gpui::AnyElement {
+fn grid_row(
+    w: &mut ProjectWindow,
+    r: usize,
+    window: &Window,
+    cx: &mut Context<ProjectWindow>,
+) -> gpui::AnyElement {
     let items: Vec<_> = w.media.grid_row(r, COLS).to_vec();
     let selected = w.media.selected();
     let n = items.len();
-    let cells: Vec<gpui::AnyElement> =
-        items
-            .into_iter()
-            .enumerate()
-            .map(|(c, row)| {
-                let thumb = w.thumb(&row);
-                let t = tokens(cx);
-                let id = row.id;
-                let picture = match thumb {
-                    Some(Thumb::Ready(image)) => img(image)
-                        .max_w_full()
-                        .max_h(px(CELL - 40.0))
-                        .into_any_element(),
-                    Some(Thumb::Placeholder(why)) => div()
-                        .p_1()
-                        .text_size(text::MICRO)
-                        .text_center()
-                        .text_color(t.muted)
-                        .child(why)
-                        .into_any_element(),
-                    None => div()
-                        .text_size(text::MICRO)
-                        .text_color(t.muted)
-                        .child("…")
-                        .into_any_element(),
-                };
-                v_flex()
-                    .id(("media-cell", r * COLS + c))
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(CELL))
+    let cells: Vec<gpui::AnyElement> = items
+        .into_iter()
+        .enumerate()
+        .map(|(c, row)| {
+            let thumb = w.thumb(&row);
+            let t = tokens(cx);
+            let id = row.id;
+            let i = r * COLS + c;
+            let here = w.navs.media.on(i, w.media.len(), window);
+            let picture = match thumb {
+                Some(Thumb::Ready(image)) => img(image)
+                    .max_w_full()
+                    .max_h(px(CELL - 40.0))
+                    .into_any_element(),
+                Some(Thumb::Placeholder(why)) => div()
                     .p_1()
-                    .gap_1()
-                    .border_1()
-                    .rounded(radius::SM)
-                    .border_color(if selected == Some(id) {
-                        t.accent
-                    } else {
-                        t.border
-                    })
-                    .bg(if selected == Some(id) {
-                        t.panel
-                    } else {
-                        t.surface
-                    })
-                    .child(
-                        div()
-                            .h(px(CELL - 40.0))
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .overflow_hidden()
-                            .child(picture),
-                    )
-                    .child(
-                        div().flex_none().px(px(2.)).text_size(text::MICRO).child(
-                            PathLabel::new(("media-name", r * COLS + c), row.filename).plain(),
-                        ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.media_select(id, cx)))
-                    .into_any_element()
-            })
-            .collect();
+                    .text_size(text::MICRO)
+                    .text_center()
+                    .text_color(t.muted)
+                    .child(why)
+                    .into_any_element(),
+                None => div()
+                    .text_size(text::MICRO)
+                    .text_color(t.muted)
+                    .child("…")
+                    .into_any_element(),
+            };
+            v_flex()
+                .id(("media-cell", i))
+                .flex_1()
+                .min_w_0()
+                .h(px(CELL))
+                .p_1()
+                .gap_1()
+                .border_1()
+                .rounded(radius::SM)
+                .border_color(if selected == Some(id) {
+                    t.accent
+                } else {
+                    t.border
+                })
+                .bg(if selected == Some(id) {
+                    t.panel
+                } else {
+                    t.surface
+                })
+                .child(
+                    div()
+                        .h(px(CELL - 40.0))
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .child(picture),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .px(px(2.))
+                        .text_size(text::MICRO)
+                        .child(PathLabel::new(("media-name", i), row.filename).plain()),
+                )
+                .when(here, |d| d.child(ring(t.accent, |_, _| true)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.navs.media.at = i;
+                    this.media_select(id, cx)
+                }))
+                .into_any_element()
+        })
+        .collect();
     h_flex()
         .w_full()
         .h(px(CELL + 8.0))
@@ -177,7 +206,11 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
         Some(Ok(d)) => d,
     };
     let kv = |k: &'static str, v: String| pair(k, v, cx);
-    let mut out = v_flex().gap(space::S4);
+    // A width in pixels: with less, the text is wrapped to its narrowest, a letter a line.
+    let mut out = v_flex()
+        .w(px(DETAIL) - space::S4 * 2. - px(1.))
+        .flex_none()
+        .gap(space::S4);
     match &d.media {
         Ok(m) => {
             let size = match (m.width, m.height) {

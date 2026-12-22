@@ -1,5 +1,6 @@
 //! Runs: every run, newest first, and the live log of the current one while there is one.
 
+use gpui::prelude::*;
 use gpui::{Context, IntoElement, ParentElement, Styled, div, px, uniform_list};
 use gpui_component::{ActiveTheme, v_flex};
 
@@ -7,6 +8,7 @@ use super::overview::error;
 use crate::project_window::ProjectWindow;
 use crate::theme::{radius, space, text, tokens};
 use crate::ui::chip::Chip;
+use crate::ui::focus::ring;
 use crate::ui::table::{self, Col, heading};
 use crate::vm::runs::{history_row, merged};
 use crate::vm::words::{count, stage as stage_name};
@@ -97,12 +99,13 @@ fn history(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyEleme
         )
         .into_any_element();
     }
+    let n = all.len();
     // Not linked: a run's counts (done, failed, errors, warnings) describe that run, and
     // Issues has no per-run filter, so a link would land on rows that are not its own.
     let rows = uniform_list(
         "history",
-        all.len(),
-        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+        n,
+        cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
             let t = tokens(cx);
             let Some(Ok(h)) = &this.runs.history else {
                 return vec![];
@@ -112,8 +115,10 @@ fn history(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyEleme
                 .filter_map(|i| {
                     let (stage, r) = *all.get(i)?;
                     let h = history_row(r);
+                    let here = this.navs.history.on(i, n, window);
                     Some(
                         table::row(("run-row", i), false, cx)
+                            .when(here, |d| d.child(ring(t.accent, |_, _| true)))
                             .child(table::sized(div(), COLS[0].1).child(stage_name(stage)))
                             .child(table::cell(("run-start", i), h.started_at, COLS[1].1))
                             .child(table::cell(("run-took", i), h.took, COLS[2].1))
@@ -131,6 +136,10 @@ fn history(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyEleme
         }),
     )
     .size_full();
+    let rows = w
+        .navs
+        .history
+        .wrap(rows, n, 1, |w| &mut w.navs.history, |_, _, _, _| {}, cx);
     v_flex()
         .flex_1()
         .min_h_0()
