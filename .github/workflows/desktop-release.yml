@@ -90,13 +90,13 @@ jobs:
             desc "Desktop app for Porter, Umi's site migration tool"
             homepage "https://github.com/umi-labs/porter"
 
-            depends_on macos: ">= :big_sur"
+            depends_on :macos
 
             app "Porter.app"
 
             # Not notarised yet (no Apple Developer ID): clear quarantine so Gatekeeper allows it.
-            postflight do
-              system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/Porter.app"]
+            postflight_steps do
+              run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Porter.app"]
             end
           end
           EOF
