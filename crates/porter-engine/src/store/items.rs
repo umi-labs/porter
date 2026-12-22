@@ -174,6 +174,32 @@ impl Store {
     }
 
     /// `(id, kind, connector)` of every live item, for reports.
+    /// `connector`'s live items whose source id is one of `ids`: `(id, kind, source_id)`.
+    pub fn items_by_source_ids(
+        &self,
+        connector: &str,
+        ids: &[&str],
+    ) -> Result<Vec<(ItemId, ItemKind, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, kind, source_id FROM items WHERE deleted_at IS NULL AND connector = ?1 AND source_id = ?2",
+        )?;
+        let mut out = Vec::new();
+        for sid in ids {
+            for row in stmt.query_map([connector, sid], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })? {
+                let (id, kind, source_id) = row?;
+                out.push((id.parse()?, super::from_wire(kind)?, source_id));
+            }
+        }
+        Ok(out)
+    }
+
     pub fn item_rows(&self) -> Result<Vec<(ItemId, String, String)>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(

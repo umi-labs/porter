@@ -123,9 +123,12 @@ impl StageCtx {
                 },
             )?;
         }
+        // `[[skip]]` items never reach load or verify, whatever an earlier normalise stored.
         Ok(ok
             .into_iter()
-            .filter(|(_, s, _)| s.connector == connector)
+            .filter(|(_, s, _)| {
+                s.connector == connector && self.config.skip_reason(&s.source_id).is_none()
+            })
             .collect())
     }
 
@@ -158,6 +161,7 @@ where
     let fp = crate::fingerprint::fingerprint(&config, stage);
     let run = project.store().begin_run_with(stage, Some(&fp))?;
     events.emit(Event::StageStarted { stage, run });
+    let skip_cfg = config.clone();
     let ctx = StageCtx {
         project: project.clone(),
         config,
@@ -168,6 +172,10 @@ where
         refresh: false,
     };
     let outcome = f(ctx).await;
+    // Every source: whatever normalise made of a `[[skip]]` item, its status says skipped.
+    if stage == Stage::Normalise && outcome.is_ok() {
+        mark_skipped(&project, &skip_cfg, &events, run, stage)?;
+    }
     let mut summary = project.store().run_tally(run, stage)?;
     summary.interrupted = outcome.is_err() || cancel.is_cancelled();
     let ended = project.store().end_run(run, &summary);
@@ -179,6 +187,41 @@ where
     outcome?;
     ended?;
     Ok(summary)
+}
+
+/// Sets `[[skip]]` items' normalise status (this run) to Skipped with the porter.toml reason.
+fn mark_skipped(
+    project: &Project,
+    config: &ProjectConfig,
+    events: &EventSink,
+    run: RunId,
+    stage: Stage,
+) -> Result<()> {
+    if config.skip.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = config
+        .skip
+        .iter()
+        .flat_map(|s| [s.id.as_str(), s.id.strip_prefix("drafts.").unwrap_or(&s.id)])
+        .collect();
+    for (id, kind, source_id) in project
+        .store()
+        .items_by_source_ids(&config.source.adapter, &ids)?
+    {
+        let Some(reason) = config.skip_reason(&source_id) else {
+            continue;
+        };
+        let status = ItemStatus::Skipped { reason };
+        project.store().set_status(run, stage, id, &status)?;
+        events.emit(Event::ItemResult {
+            stage,
+            item: id,
+            kind,
+            status,
+        });
+    }
+    Ok(())
 }
 
 #[async_trait]

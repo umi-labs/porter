@@ -10,7 +10,7 @@ pub fn render_verify(project: &Project) -> Result<String> {
     let rows = store.item_rows()?;
     let status: HashMap<ItemId, ItemStatus> = store.statuses(Stage::Verify)?.into_iter().collect();
     let titles: HashMap<ItemId, String> = store
-        .items::<Document>(ItemKind::Document)?
+        .items_decodable::<Document>(ItemKind::Document)?
         .into_iter()
         .map(|(id, _, d)| (id, format!("{} ({})", d.title, d.path)))
         .collect();

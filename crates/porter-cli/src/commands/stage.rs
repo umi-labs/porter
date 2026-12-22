@@ -95,6 +95,10 @@ async fn drive(dir: &Path, json: bool, plan: RunPlan) -> Result<i32> {
         }
     });
     let out = handle.wait().await;
+    // Reports after every run, so a hub run's result carries them (and skipped.json) too.
+    if let Err(e) = porter_engine::report::write_all(session.project()) {
+        eprintln!("warning: reports not written: {e:#}");
+    }
     // The printer drains until every sender (the session's sink) is gone.
     drop(session);
     printer.finish().await;
