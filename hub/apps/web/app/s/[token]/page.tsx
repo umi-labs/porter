@@ -3,7 +3,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { notFound } from "next/navigation";
 import { FORM_WIDTH, PageTitle } from "@/components/porter/frame";
 import { buttonVariants } from "@/components/ui/button";
-import { REPORT_INFO, reportTitle } from "@/lib/report-data";
+import { REPORT_INFO, reportNames, reportTitle } from "@/lib/report-data";
 import { shareAllows } from "@/lib/shares";
 import { listReports } from "@/lib/snapshot-reader";
 import { Empty, NoSnapshot, Overview, Section } from "@/lib/view-parts";
@@ -35,15 +35,10 @@ export default async function Shared({ params }: { params: Promise<{ token: stri
             <Empty title="No reports in this version" />
           ) : (
             <ul className="m-0 flex list-none flex-col p-0">
-              {listReports(v.snap.dir).map((r) => (
+              {reportNames(listReports(v.snap.dir)).map((r) => (
                 <li key={r} className="border-t first:border-t-0">
                   <a
-                    // JSON reports open as a readable page; others (HTML) as they are.
-                    href={
-                      r.endsWith(".json")
-                        ? `${base}/report/${encodeURIComponent(r)}`
-                        : `${base}/reports/${encodeURIComponent(r)}`
-                    }
+                    href={`${base}/report/${encodeURIComponent(r)}`}
                     className="group flex min-h-14 items-center gap-3 rounded-sm py-2"
                   >
                     <span className="flex min-w-0 flex-1 flex-col">
@@ -74,7 +69,7 @@ export default async function Shared({ params }: { params: Promise<{ token: stri
           </nav>
           <Overview
             snap={v.snap}
-            reportBase={`${base}/reports`}
+            reportBase={`${base}/report`}
             audience="share"
             issuesHref={`${base}/issues`}
           />

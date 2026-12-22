@@ -40,7 +40,8 @@ pub fn collect_skipped(project: &Project) -> Result<Vec<SkippedItem>> {
         if let Some(d) = details.get(&id) {
             return Ok(d.clone());
         }
-        let d = match store.item_source(id)? {
+        // Items gone from the source are soft-deleted; the list still says what they were.
+        let d = match store.item_source_any(id)? {
             Some((_, src, data)) => {
                 let s = |k: &str| data.get(k).and_then(|v| v.as_str()).map(str::to_string);
                 (Some(src.source_id), s("type"), s("title"), src.url)

@@ -8,9 +8,10 @@ import { Banner, type Tone } from "@/components/porter/banner";
 import { Chip, type State } from "@/components/porter/chip";
 import { CopyCommand } from "@/components/porter/copy-command";
 import { FilterBar, type FilterField } from "@/components/porter/filter-bar";
+import { Section } from "@/components/porter/section";
 import { Resolution, SevDot, SeverityTag, sevLook } from "@/components/porter/severity";
 import { buttonVariants } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Empty as EmptyBox, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import {
   Pagination,
@@ -25,10 +26,13 @@ import { fmtDateTime, fmtNum } from "./format";
 import { issueGroups } from "./issue-groups";
 import { kindLabel, stageLabel } from "./issue-kinds";
 import { HttpError } from "./projects";
-import { REPORT_INFO } from "./report-data";
+import { REPORT_INFO, reportNames, reportTitle } from "./report-data";
 import type { IssueFilter, Page, Snapshot, UrlFilter } from "./snapshot-reader";
 import { issuesPage, listReports, overview, urlsPage } from "./snapshot-reader";
+import { STACK_TABLE } from "./stack-table";
 import { PIPELINE, type StageView } from "./stage-state";
+
+export { Section, STACK_TABLE };
 
 /** Turns the service layer's 404/403 into Next's. */
 export async function orStatus<T>(p: Promise<T>) {
@@ -68,54 +72,6 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
     </EmptyBox>
   );
 }
-
-/**
- * The hub's card: a title, an optional muted line and an optional action, then the body. `flush` drops the body's
- * side and bottom padding so rows can run edge to edge with hairline dividers (no cards inside cards).
- */
-export function Section({
-  title,
-  aside,
-  action,
-  children,
-  className,
-  id,
-  flush,
-}: {
-  title: ReactNode;
-  aside?: ReactNode;
-  action?: ReactNode;
-  children: ReactNode;
-  className?: string;
-  id?: string;
-  flush?: boolean;
-}) {
-  return (
-    <Card id={id} className={cn("min-w-0 scroll-mt-6 text-sm", flush && "pb-0", className)}>
-      <CardHeader>
-        <CardTitle className="text-base font-semibold">{title}</CardTitle>
-        {aside && <CardDescription className="text-sm">{aside}</CardDescription>}
-        {action && <CardAction>{action}</CardAction>}
-      </CardHeader>
-      <CardContent className={cn("flex min-w-0 flex-col", flush ? "gap-0 px-0" : "gap-3")}>
-        {children}
-      </CardContent>
-    </Card>
-  );
-}
-
-/**
- * Classes for a table that is a table from 640px up and a stack of rows below it (no sideways scrolling on a
- * phone). Cells marked `data-wide` take a whole line when stacked; `data-label` cells are hidden when stacked.
- */
-export const STACK_TABLE = cn(
-  "w-full table-fixed border-collapse text-sm",
-  "[&_th]:h-9 [&_th]:px-4 [&_th]:text-left [&_th]:align-middle [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground",
-  "[&_td]:px-4 [&_td]:py-2 [&_td]:align-top [&_tbody_tr]:border-t [&_thead]:bg-muted/50",
-  "max-sm:block max-sm:[&_thead]:hidden max-sm:[&_tbody]:block",
-  "max-sm:[&_tbody_tr]:flex max-sm:[&_tbody_tr]:flex-wrap max-sm:[&_tbody_tr]:items-baseline max-sm:[&_tbody_tr]:gap-x-3 max-sm:[&_tbody_tr]:gap-y-1 max-sm:[&_tbody_tr]:px-4 max-sm:[&_tbody_tr]:py-2.5",
-  "max-sm:[&_td]:block max-sm:[&_td]:p-0 max-sm:[&_td[data-wide]]:basis-full max-sm:[&_td[data-hide]]:hidden",
-);
 
 /** A stage as six hollow "not run" views, for a project with nothing run yet. */
 const NOT_RUN: StageView[] = PIPELINE.map((stage) => ({ stage, state: "not-run", stale: null, run: null }));
@@ -515,12 +471,6 @@ export function versionLine(snap: Snapshot, audience: "staff" | "client" | "shar
     .join(" · ");
 }
 
-const humanReport = (r: string) => {
-  if (REPORT_INFO[r]) return REPORT_INFO[r].title;
-  const base = r.replace(/\.(html|json)$/, "").replace(/[-_]+/g, " ");
-  return base.charAt(0).toUpperCase() + base.slice(1);
-};
-
 const linkCls =
   "rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -561,7 +511,7 @@ export function Overview({
   // Set up on the hub and never run: there is nothing but porter.toml yet.
   const fresh = notRun(snap);
   const o = overview(snap.dir, snap.version.summary);
-  const reports = listReports(snap.dir);
+  const reports = reportNames(listReports(snap.dir));
   const sev = (s: string) =>
     (o.issueCounts ?? []).filter((c) => c.severity === s).reduce((a, c) => a + c.n, 0);
   const kinds = new Map<string, { error: number; warning: number; info: number }>();
@@ -812,7 +762,7 @@ export function Overview({
                 className="flex min-h-11 items-center gap-3 px-4 py-2 outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               >
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="font-medium">{humanReport(r)}</span>
+                  <span className="font-medium">{reportTitle(r)}</span>
                   {REPORT_INFO[r] && (
                     <span className="text-xs text-pretty text-muted-foreground">{REPORT_INFO[r].about}</span>
                   )}
@@ -825,19 +775,6 @@ export function Overview({
       )}
     </Section>
   );
-
-  const previews = reports
-    .filter((r) => r.endsWith(".html"))
-    .map((r) => (
-      <Section key={r} title={humanReport(r)} aside={`${r} · sandboxed: no scripts, no network`} flush>
-        <iframe
-          title={r}
-          sandbox=""
-          src={`${reportBase}/${encodeURIComponent(r)}`}
-          className="block h-[480px] w-full border-0 border-t bg-white"
-        />
-      </Section>
-    ));
 
   return (
     <div className="@container/ov flex flex-col gap-6">
@@ -854,7 +791,6 @@ export function Overview({
           {pipeline}
           {runs}
           {issues}
-          {previews}
         </div>
         <div className="grid min-w-0 grid-cols-1 items-start gap-6 @min-[900px]/ov:grid-cols-2 @min-[1500px]/ov:grid-cols-1">
           {coverage}

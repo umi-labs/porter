@@ -290,10 +290,30 @@ impl Store {
         &self,
         id: ItemId,
     ) -> Result<Option<(ItemKind, SourceRef, serde_json::Value)>> {
+        self.item_source_where(id, "AND deleted_at IS NULL")
+    }
+
+    /// `item_source`, but also for a soft-deleted item: what it was, for reports.
+    #[allow(clippy::type_complexity)]
+    pub fn item_source_any(
+        &self,
+        id: ItemId,
+    ) -> Result<Option<(ItemKind, SourceRef, serde_json::Value)>> {
+        self.item_source_where(id, "")
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn item_source_where(
+        &self,
+        id: ItemId,
+        and: &'static str,
+    ) -> Result<Option<(ItemKind, SourceRef, serde_json::Value)>> {
         let row: Option<(String, String, String, Option<String>, String)> = self
             .conn()
             .query_row(
-                "SELECT kind, connector, source_id, url, data FROM items WHERE id = ?1 AND deleted_at IS NULL",
+                &format!(
+                    "SELECT kind, connector, source_id, url, data FROM items WHERE id = ?1 {and}"
+                ),
                 [id.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )

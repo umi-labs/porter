@@ -198,7 +198,7 @@ export default async function ProjectPage({
       {snap ? (
         <Overview
           snap={snap}
-          reportBase={`/p/${slug}/reports`}
+          reportBase={`/p/${slug}/report`}
           audience={client ? "client" : "staff"}
           issuesHref={`/p/${slug}/issues`}
           urlsHref={`/p/${slug}/urls`}

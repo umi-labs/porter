@@ -163,7 +163,34 @@ export const REPORT_INFO: Record<string, { title: string; about: string }> = {
     title: "Tidy-ups",
     about: "Look-alike types and blocks Porter suggests merging, and which ones are on.",
   },
+  "analysis.html": {
+    title: "Analysis",
+    about: "What’s on the old site: content types, URLs, media, menus and forms.",
+  },
+  "extract.html": {
+    title: "Extract",
+    about: "What was fetched from the old site, and anything that couldn’t be.",
+  },
+  "verify.html": {
+    title: "Verify",
+    about: "Whether everything loaded is on the new site, and whether old URLs still work.",
+  },
+  "skipped.html": {
+    title: "Skipped and won’t fix",
+    about: "Everything the migration leaves out, and why.",
+  },
+  "schema-spec.html": {
+    title: "Payload schema spec",
+    about: "The collections, blocks and fields the new site needs before content can load.",
+  },
 };
 
-export const reportTitle = (name: string) =>
-  REPORT_INFO[name]?.title ?? name.replace(/\.(json|html)$/, "").replace(/[-_]/g, " ");
+export function reportTitle(name: string) {
+  if (REPORT_INFO[name]) return REPORT_INFO[name].title;
+  const base = name.replace(/\.(json|html)$/, "").replace(/[-_]+/g, " ");
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
+
+/** The reports to list: porter writes the skipped list twice, and skipped.json is the machine's copy. */
+export const reportNames = (names: string[]) =>
+  names.filter((n) => n !== "skipped.json" || !names.includes("skipped.html"));
