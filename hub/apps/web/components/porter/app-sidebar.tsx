@@ -6,6 +6,7 @@ import {
   GlobeIcon,
   LayersIcon,
   LayoutDashboardIcon,
+  ListXIcon,
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
@@ -52,6 +53,7 @@ import { TwoFactorReminder } from "./two-factor-reminder";
 const ICONS: Record<string, typeof FolderIcon> = {
   Overview: LayoutDashboardIcon,
   Issues: TriangleAlertIcon,
+  Skipped: ListXIcon,
   URLs: GlobeIcon,
   Uploads: UploadIcon,
   Setup: TerminalIcon,

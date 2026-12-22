@@ -1,7 +1,15 @@
 import { template } from "./run-log";
 import { type IssueFilter, withDb } from "./snapshot-reader";
 
-export type IssueInstance = { message: string; itemTitle: string | null; stage: string; resolution: string };
+export type IssueInstance = {
+  id: string;
+  /** The item's id in the source (what `[[skip]]` names); null when the issue has no item. */
+  sourceId: string | null;
+  message: string;
+  itemTitle: string | null;
+  stage: string;
+  resolution: string;
+};
 export type TriageGroup = {
   key: string;
   kind: string;
@@ -32,16 +40,7 @@ const ORDER = ["analyse", "extract", "normalise", "schema", "load", "verify"];
 const rank = (s: string) => (s === "error" ? 0 : s === "warning" ? 1 : 2);
 
 /** Groups issue rows by (severity, kind, message template): errors first, then the biggest groups. */
-export function groupIssues(
-  rows: {
-    kind: string;
-    severity: string;
-    message: string;
-    stage: string;
-    itemTitle: string | null;
-    resolution: string;
-  }[],
-): TriageGroup[] {
+export function groupIssues(rows: (IssueInstance & { kind: string; severity: string })[]): TriageGroup[] {
   const groups = new Map<string, TriageGroup & { stageSet: Set<string> }>();
   for (const r of rows) {
     const tpl = triageTemplate(r.message);
@@ -64,6 +63,8 @@ export function groupIssues(
     g.stageSet.add(r.stage);
     if (g.instances.length < SHOWN)
       g.instances.push({
+        id: r.id,
+        sourceId: r.sourceId,
         message: r.message,
         itemTitle: r.itemTitle,
         stage: r.stage,
@@ -95,12 +96,15 @@ export function issueGroups(dir: string, f: IssueFilter = {}) {
       a.push(`%${f.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
     }
     const rows = q(
-      `SELECT i.kind, i.severity, i.message, i.stage, i.resolution,
+      `SELECT i.id, i.kind, i.severity, i.message, i.stage, i.resolution,
+         (SELECT t.source_id FROM items t WHERE t.id = i.item_id) AS source_id,
          (SELECT coalesce(json_extract(t.data, '$.title'), json_extract(t.data, '$.filename'))
             FROM items t WHERE t.id = i.item_id) AS item_title
        FROM issues i WHERE ${w.join(" AND ")} ORDER BY i.id`,
       ...a,
     ).map((r) => ({
+      id: String(r.id),
+      sourceId: r.source_id == null ? null : String(r.source_id),
       kind: String(r.kind),
       severity: String(r.severity),
       message: String(r.message),

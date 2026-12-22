@@ -236,7 +236,8 @@ export async function commitToml(
   let toml: string;
   try {
     toml = edit(prev);
-  } catch {
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
     throw new HttpError(409, "The latest porter.toml can't be read; fix it locally and push");
   }
   // Names can come from porter.toml (token_env, api_key_env): refuse any that would steer porter, the loader or the

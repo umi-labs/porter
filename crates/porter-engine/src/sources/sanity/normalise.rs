@@ -361,6 +361,11 @@ fn normalise(ctx: &StageCtx) -> Result<()> {
     for (d, issues, st, _) in finished {
         store.put_item(ItemKind::Document, d.id, &d.source, &d)?;
         written.insert(d.id);
+        // Stored (the skipped report shows its title and type) but no issues, status or route.
+        if let Some(reason) = cfg.skip_reason(&d.source.source_id) {
+            ctx.item_status(d.id, ItemKind::Document, ItemStatus::Skipped { reason })?;
+            continue;
+        }
         for i in issues {
             ctx.issue(i.kind, i.severity, Some(d.id), i.message, i.details)?;
         }
@@ -454,6 +459,10 @@ fn unique_paths(
     let mut taken: HashMap<(String, String), (String, String)> = HashMap::new();
     for i in order {
         let (d, issues, _, label) = &mut finished[i];
+        // A `[[skip]]` item claims no path, so a skipped duplicate can't clash with the original.
+        if cfg.skip_reason(&d.source.source_id).is_some() {
+            continue;
+        }
         let Some(c) = coll(&d.doc_type) else {
             continue;
         };

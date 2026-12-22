@@ -761,6 +761,119 @@ async fn duplicate_pattern_paths_are_errors() {
     );
 }
 
+/// `[[skip]]` (a draft by its `drafts.` id, a published doc by its plain id) leaves the item
+/// out before paths are claimed: no clash, status Skipped with the reason, and the
+/// skipped report lists it. Later stages never read it.
+#[tokio::test]
+async fn skip_list_leaves_items_out_and_reports_them() {
+    use porter_engine::config::SkipItem;
+    use porter_engine::mapping::TypeMap;
+    use porter_model::{ItemStatus, Severity};
+    let fx = normalised_with(|c| {
+        c.mapping.types.insert(
+            "hotelBreak".into(),
+            TypeMap {
+                to: Some("breaks".into()),
+                path: Some("/breaks/".into()),
+                ..Default::default()
+            },
+        );
+        c.skip = vec![
+            SkipItem {
+                id: "hb-2".into(),
+                reason: "test page".into(),
+            },
+            SkipItem {
+                id: "drafts.hb-new".into(),
+                reason: String::new(),
+            },
+        ];
+    })
+    .await;
+    assert!(
+        !all_issues(&fx)
+            .iter()
+            .any(|i| i.severity == Severity::Error && i.message.contains("unique path")),
+        "skipped items claimed a path"
+    );
+    let skipped = porter_engine::report::collect_skipped(&fx.p).unwrap();
+    let mut got: Vec<(String, String, String)> = skipped
+        .iter()
+        .filter(|s| s.kind == "config")
+        .map(|s| {
+            (
+                s.source_id.clone().unwrap(),
+                s.title.clone().unwrap(),
+                s.reason.clone(),
+            )
+        })
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            (
+                "hb-2".into(),
+                "City Break".into(),
+                "skipped in porter.toml: test page".into()
+            ),
+            (
+                "hb-new".into(),
+                "Brand New Break".into(),
+                "skipped in porter.toml".into()
+            ),
+        ]
+    );
+    for s in skipped.iter().filter(|s| s.kind == "config") {
+        assert!(matches!(
+            fx.p.store()
+                .status(Stage::Normalise, s.item.unwrap())
+                .unwrap(),
+            Some(ItemStatus::Skipped { .. })
+        ));
+    }
+    // A won't-fix issue joins the list, with its message as the reason.
+    let first = all_issues(&fx)
+        .into_iter()
+        .find(|i| i.item.is_some())
+        .unwrap();
+    fx.p.store()
+        .resolve_issue(first.id, porter_model::Resolution::WontFix)
+        .unwrap();
+    let skipped = porter_engine::report::collect_skipped(&fx.p).unwrap();
+    assert!(
+        skipped
+            .iter()
+            .any(|s| s.kind == "wont-fix" && s.item == first.item && s.reason == first.message)
+    );
+    // Load and verify read through canonical_items: the skipped ones aren't there.
+    let cfg = Arc::new(fx.p.config().clone());
+    let mut seen = vec![];
+    let slot = &mut seen;
+    run_stage(
+        fx.p.clone(),
+        cfg,
+        EventSink::new(64),
+        CancellationToken::new(),
+        Stage::Load,
+        |ctx| async move {
+            *slot = ctx
+                .canonical_items::<Value>(ItemKind::Document, "sanity")?
+                .into_iter()
+                .map(|(_, s, _)| s.source_id)
+                .collect();
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    assert!(seen.iter().any(|s| s == "hb-1"));
+    assert!(
+        !seen.iter().any(|s| s == "hb-2" || s == "hb-new"),
+        "{seen:?}"
+    );
+}
+
 #[tokio::test]
 async fn path_pattern_follows_references() {
     use porter_engine::mapping::TypeMap;

@@ -73,6 +73,8 @@ describe("stale summary", () => {
 describe("issue groups", () => {
   test("groups by kind and message template, errors first then by count", () => {
     const row = (kind: string, severity: string, message: string, stage = "extract") => ({
+      id: message,
+      sourceId: null,
       kind,
       severity,
       message,

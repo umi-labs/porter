@@ -5,6 +5,7 @@ import { destinationHost, STAGES } from "@porter-hub/porter/config";
 import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { pendingResolutions } from "./issue-actions";
 import type { Listener } from "./listen";
 import type { Db } from "./permissions";
 import { type Actor, access, audit, HttpError, parse } from "./projects";
@@ -34,14 +35,18 @@ const readToml: ReadToml = async (v) => readFile(join(await versionDir(v), "port
  */
 export type ApplyFacts = (
   v: typeof projectVersion.$inferSelect,
+  /** Issue ids resolved on the hub but not yet applied: the run applies them before load, so they don't count. */
+  pending?: string[],
 ) => Promise<{ openErrors: number | null; dryRun: boolean }>;
-const applyFacts: ApplyFacts = async (v) => {
+const applyFacts: ApplyFacts = async (v, pending = []) => {
   const dir = await versionDir(v);
   return {
     openErrors: withDb(dir, (q) =>
       Number(
         q(
-          "SELECT count(*) AS n FROM issues WHERE resolution = 'open' AND severity = 'error' AND deleted_at IS NULL",
+          `SELECT count(*) AS n FROM issues WHERE resolution = 'open' AND severity = 'error' AND deleted_at IS NULL
+           AND id NOT IN (SELECT value FROM json_each(?))`,
+          JSON.stringify(pending),
         )[0].n,
       ),
     ),
@@ -142,7 +147,7 @@ export async function createRun(
     if ((body.confirm_host ?? "").toLowerCase() !== host.toLowerCase())
       throw new HttpError(400, "confirm_host: does not match the destination host in porter.toml");
     // The engine only checks a dry run's freshness when one exists; the hub insists one does.
-    const f = await facts(v);
+    const f = await facts(v, [...(await pendingResolutions(db, p.id)).keys()]);
     if (!f.dryRun) throw new HttpError(400, `Run a dry-run load first: v${v.number} has none on record`);
     // Open errors block Apply (docs/design/README.md), here as on the desktop. ponytail: no table (an older
     // snapshot) reads as none; the engine's own dry-run check still applies.
@@ -150,7 +155,7 @@ export async function createRun(
     if (n > 0)
       throw new HttpError(
         400,
-        `v${v.number} has ${n} open error${n === 1 ? "" : "s"}; fix them and push before applying`,
+        `v${v.number} has ${n} open error${n === 1 ? "" : "s"}; resolve them on the Issues page or fix them and re-run before applying`,
       );
   }
   const [busy] = await db

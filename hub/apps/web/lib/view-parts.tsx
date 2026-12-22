@@ -20,7 +20,6 @@ import {
   PaginationPrevious,
 } from "@/components/ui/pagination";
 import { Progress } from "@/components/ui/progress";
-import { Table, TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { fmtDateTime, fmtNum } from "./format";
 import { issueGroups } from "./issue-groups";
@@ -102,27 +101,6 @@ export function Section({
         {children}
       </CardContent>
     </Card>
-  );
-}
-
-/** A table that scrolls sideways inside its card instead of overflowing the page. */
-export function DataTable({ head, children }: { head: ReactNode[]; children: ReactNode }) {
-  return (
-    <div className="-mx-4 border-t">
-      <Table className="text-sm [&_td]:px-4 [&_th]:px-4">
-        <TableHeader className="bg-muted/50">
-          <TableRow>
-            {head.map((h, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: fixed column list
-              <TableHead key={i} className="text-xs text-muted-foreground">
-                {h}
-              </TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>{children}</TableBody>
-      </Table>
-    </div>
   );
 }
 
@@ -976,6 +954,23 @@ function ViewSwitch({ current, href }: { current: "groups" | "all"; href: (v: "g
   );
 }
 
+/** An issue's resolution; one made on the hub that the next run will apply shows in place of porter's. */
+function IssueResolution({
+  value,
+  pending,
+}: {
+  value: string;
+  pending?: { resolution: string; note: string };
+}) {
+  if (!pending) return <Resolution value={value} />;
+  return (
+    <span title={pending.note}>
+      <Resolution value={pending.resolution} />
+      <span className="ml-1 text-xs text-muted-foreground">(next run)</span>
+    </span>
+  );
+}
+
 const sevOrder = (s: string) => (s === "error" ? 0 : s === "warning" ? 1 : 2);
 
 export function IssuesView({
@@ -985,6 +980,8 @@ export function IssuesView({
   full,
   filter = {},
   view,
+  pending,
+  actions,
 }: {
   snap: Snapshot;
   page: number;
@@ -993,6 +990,10 @@ export function IssuesView({
   filter?: IssueFilter;
   /** Staff: "all" for the flat paged list; the default is grouped triage. */
   view?: "groups" | "all";
+  /** Resolutions made on the hub that the next run applies, by issue id (shown in place of porter's). */
+  pending?: Map<string, { resolution: string; note: string }>;
+  /** Per-row actions (staff who can edit). */
+  actions?: (row: { id: string; sourceId: string | null; itemTitle: string | null }) => ReactNode;
 }) {
   const p = issuesPage(snap.dir, page, full, filter);
   if (!p) return <Missing snap={snap} />;
@@ -1112,6 +1113,7 @@ export function IssuesView({
                         <col className="w-[26%]" />
                         <col className="w-28" />
                         <col className="w-40" />
+                        {actions && <col className="w-16" />}
                       </colgroup>
                       <thead>
                         <tr>
@@ -1119,6 +1121,11 @@ export function IssuesView({
                           <th>Item</th>
                           <th>Stage</th>
                           <th>Resolution</th>
+                          {actions && (
+                            <th>
+                              <span className="sr-only">Actions</span>
+                            </th>
+                          )}
                         </tr>
                       </thead>
                       <tbody>
@@ -1136,8 +1143,11 @@ export function IssuesView({
                             </td>
                             <td>{stageLabel(r.stage)}</td>
                             <td>
-                              <Resolution value={r.resolution} />
+                              <IssueResolution pending={pending?.get(r.id)} value={r.resolution} />
                             </td>
+                            {actions && (
+                              <td className="max-sm:ml-auto sm:py-1 sm:text-right">{actions(r)}</td>
+                            )}
                           </tr>
                         ))}
                       </tbody>
@@ -1183,6 +1193,9 @@ export function IssuesView({
           { key: "stage", label: "Stage", w: "w-28" },
           { key: "resolution", label: "Resolution", w: "w-40" },
         ]
+      : []),
+    ...(full && actions
+      ? [{ key: "actions", label: <span className="sr-only">Actions</span>, w: "w-16" }]
       : []),
   ];
   const groups = { kind: p.kinds, severity: p.severities, stage: p.stages };
@@ -1257,7 +1270,19 @@ export function IssuesView({
                     {r.itemTitle ?? "–"}
                   </td>
                   {full && <td>{"stage" in r ? stageLabel(r.stage as string) : ""}</td>}
-                  {full && <td>{"resolution" in r ? <Resolution value={r.resolution ?? ""} /> : ""}</td>}
+                  {full && (
+                    <td>
+                      <IssueResolution
+                        pending={r.id ? pending?.get(r.id) : undefined}
+                        value={r.resolution ?? ""}
+                      />
+                    </td>
+                  )}
+                  {full && actions && (
+                    <td className="max-sm:ml-auto sm:py-1 sm:text-right">
+                      {r.id && actions({ id: r.id, sourceId: r.sourceId ?? null, itemTitle: r.itemTitle })}
+                    </td>
+                  )}
                 </tr>
               ),
             )}
