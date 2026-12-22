@@ -226,7 +226,8 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                     .collect::<Vec<_>>()
             }),
         )
-        .flex_1()
+        // Its parent is a plain block, where flex_1 gives the list no height and no rows.
+        .size_full()
         .into_any_element()
     };
     v_flex()
