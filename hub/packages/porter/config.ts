@@ -50,6 +50,20 @@ export function stripWpDb(toml: string) {
   return { toml: stringify(doc), removed: all.length - kept.length, left: kept.length };
 }
 
+/**
+ * The porter.toml to keep after a run. Porter writes `[mapping]` (new types and fields) and `[[tidy]]` suggestions
+ * into it as it goes; those are kept. `given` is what the hub handed porter, which can differ from `original` by the
+ * hub's own temporary edits (wp-db stripped, config_dir swapped); those are not. Comments survive unless both changed.
+ */
+export function keepRunEdits(original: string, given: string, after: string) {
+  if (after === given) return original;
+  if (given === original) return after;
+  const doc = parse(original) as Toml;
+  const ran = parse(after) as Toml;
+  for (const k of ["mapping", "tidy"]) if (ran[k] !== undefined) doc[k] = ran[k];
+  return stringify(doc);
+}
+
 /** Where the worker puts an upload a connector names: `uploads/<upload id>/<filename>`, relative to the project. */
 export const uploadPath = (id: string, filename: string) => `uploads/${id}/${filename}`;
 const UPLOAD_PATH = /^uploads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([^/\\]+)$/;
