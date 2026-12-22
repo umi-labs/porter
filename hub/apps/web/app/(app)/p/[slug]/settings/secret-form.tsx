@@ -36,12 +36,7 @@ export function SecretForm({ slug, name, missing }: { slug: string; name?: strin
           required
         />
       </div>
-      <Button
-        type="submit"
-        variant={name && !missing ? "outline" : "default"}
-        disabled={pending}
-        className="press"
-      >
+      <Button type="submit" variant={name && !missing ? "outline" : "default"} disabled={pending}>
         {missing ? "Add" : name ? "Replace" : "Add secret"}
       </Button>
       {state?.error && <FieldError className="w-full">{state.error}</FieldError>}

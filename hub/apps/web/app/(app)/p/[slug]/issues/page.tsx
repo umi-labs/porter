@@ -36,26 +36,26 @@ export default async function Issues({
       skipped = new Set(skipEntries(readFileSync(join(snap.dir, "porter.toml"), "utf8")).map((s) => s.id));
   } catch {} // unreadable porter.toml: Setup says so
   return (
-    <ProjectFrame
-      project={project}
-      role={role}
-      user={user}
-      active="Issues"
-      wide
-      version={snap?.version.number}
-    >
+    <ProjectFrame project={project} role={role} user={user} active="Issues" version={snap?.version.number}>
       <PageTitle
         title="Issues"
         sub={
           <>
-            What Porter found while migrating. 100 per page; nothing is hidden, only paged.
+            What porter found while migrating, grouped by kind and message. Nothing is hidden, only filtered.
             {pending.size > 0 && (
               <>
                 {" "}
-                {pending.size} resolution{pending.size === 1 ? "" : "s"} made here apply on the next run.
+                {pending.size === 1
+                  ? "1 resolution made here applies"
+                  : `${pending.size} resolutions made here apply`}{" "}
+                on the next run.
               </>
             )}{" "}
-            Items left out are listed under <Link href={`/p/${slug}/skipped`}>Skipped</Link>.
+            Items left out are listed under{" "}
+            <Link href={`/p/${slug}/skipped`} className="underline underline-offset-4 hover:text-foreground">
+              Skipped
+            </Link>
+            .
           </>
         }
       />
@@ -66,6 +66,7 @@ export default async function Issues({
           filter={issueFilter(sp)}
           base={`/p/${slug}/issues`}
           full
+          view={sp.view === "all" ? "all" : "groups"}
           pending={pending}
           actions={
             canEdit

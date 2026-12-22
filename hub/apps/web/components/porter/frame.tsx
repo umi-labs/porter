@@ -10,6 +10,13 @@ import {
 } from "@/components/ui/breadcrumb";
 import { cn } from "@/lib/utils";
 
+/**
+ * Every page shares one content width, so the left edge (breadcrumbs, title, content) never moves between pages.
+ * Forms and prose cap themselves inside it (FORM_WIDTH); tables and dashboards use all of it.
+ */
+export const PAGE_WIDTH = "max-w-[1800px]";
+export const FORM_WIDTH = "max-w-3xl";
+
 export type Crumb = { label: string; href?: string };
 export type Tab = { label: string; href: string; active?: boolean };
 
@@ -83,15 +90,13 @@ export function Crumbs({ crumbs, lead = true }: { crumbs: Crumb[]; lead?: boolea
 export function Frame({
   crumbs = [],
   children,
-  narrow,
   home = true,
 }: {
   home?: boolean;
   crumbs?: Crumb[];
   children: ReactNode;
-  narrow?: boolean;
 }) {
-  const width = narrow ? "max-w-[1000px]" : "max-w-[1200px]";
+  const width = PAGE_WIDTH;
   return (
     <>
       <header className="border-b bg-background">
@@ -100,7 +105,7 @@ export function Frame({
           {crumbs.length > 0 && <Crumbs crumbs={crumbs} />}
         </div>
       </header>
-      <main className={cn("mx-auto flex flex-col gap-5 px-4 pt-7 pb-16 text-sm sm:px-6", width)}>
+      <main className={cn("mx-auto flex w-full flex-col gap-6 px-4 pt-8 pb-16 text-sm sm:px-6", width)}>
         {children}
       </main>
     </>

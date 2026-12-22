@@ -8,14 +8,16 @@ export type UrlNode = {
   status: number | null;
   pages: number;
   mapped: number;
-  /** Old pages that answered with a 4xx/5xx. */
+  /** Old pages that answered with a 4xx/5xx on the old site. */
   broken: number;
+  /** Open error issues on these URLs or the items they map to. */
+  errors: number;
   /** A "+N more" node standing for leaves past the cap. */
   more?: true;
   children: UrlNode[];
 };
 
-export type UrlRow = { url: string; mapped: boolean; status: number | null };
+export type UrlRow = { url: string; mapped: boolean; status: number | null; errors?: number };
 
 const node = (name: string, path: string): UrlNode => ({
   name,
@@ -25,6 +27,7 @@ const node = (name: string, path: string): UrlNode => ({
   pages: 0,
   mapped: 0,
   broken: 0,
+  errors: 0,
   children: [],
 });
 
@@ -85,6 +88,7 @@ export function buildUrlTree(rows: UrlRow[], { leafCap = 200 }: { leafCap?: numb
       n.pages++;
       if (r.mapped) n.mapped++;
       if (broken) n.broken++;
+      n.errors += r.errors ?? 0;
     }
   }
   const finish = (n: UrlNode) => {
@@ -97,6 +101,7 @@ export function buildUrlTree(rows: UrlRow[], { leafCap = 200 }: { leafCap?: numb
         more.pages += d.pages;
         more.mapped += d.mapped;
         more.broken += d.broken;
+        more.errors += d.errors;
       }
       n.children = [...n.children.filter((c) => !drop.has(c)), more];
     }

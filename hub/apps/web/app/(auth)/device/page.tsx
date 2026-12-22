@@ -60,10 +60,10 @@ export default function DevicePage() {
         />
       </Field>
       <div className="flex flex-wrap gap-2">
-        <Button size="lg" className="press h-10 flex-1" onClick={() => decide(true)}>
+        <Button size="lg" className="flex-1" onClick={() => decide(true)}>
           Approve
         </Button>
-        <Button variant="outline" size="lg" className="press h-10 flex-1" onClick={() => decide(false)}>
+        <Button variant="outline" size="lg" className="flex-1" onClick={() => decide(false)}>
           Deny
         </Button>
       </div>

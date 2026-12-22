@@ -96,7 +96,7 @@ export function TwoFactorSection({ enabled }: { enabled: boolean }) {
             className={shake}
           />
           {errorLine}
-          <Button type="submit" variant="outline" className="press self-start" disabled={busy}>
+          <Button type="submit" variant="outline" className="self-start" disabled={busy}>
             Turn off
           </Button>
         </form>
@@ -141,7 +141,7 @@ export function TwoFactorSection({ enabled }: { enabled: boolean }) {
             </li>
           </ol>
           {errorLine}
-          <Button type="submit" className="press self-start" disabled={busy}>
+          <Button type="submit" className="self-start" disabled={busy}>
             {busy ? "Checking…" : "Turn on"}
           </Button>
         </form>
@@ -159,7 +159,7 @@ export function TwoFactorSection({ enabled }: { enabled: boolean }) {
             className={shake}
           />
           {errorLine}
-          <Button type="submit" className="press self-start" disabled={busy}>
+          <Button type="submit" className="self-start" disabled={busy}>
             {busy ? "Starting…" : "Set up two-factor"}
           </Button>
         </form>

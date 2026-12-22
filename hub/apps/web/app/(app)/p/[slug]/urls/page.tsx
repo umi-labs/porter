@@ -39,8 +39,11 @@ export default async function Urls({
   const rows = snap && view ? urlRows(snap.dir, filter) : null;
   const tree = rows ? buildUrlTree(rows) : null;
   return (
-    <ProjectFrame project={project} role={role} user={user} active="URLs" wide version={snap?.version.number}>
-      <PageTitle title="URLs" sub="Every old URL and what it maps to on the new site." />
+    <ProjectFrame project={project} role={role} user={user} active="URLs" version={snap?.version.number}>
+      <PageTitle
+        title="URLs"
+        sub="Every old URL, where it goes on the new site, and whether it needs a redirect."
+      />
       {!snap ? (
         <NoSnapshot />
       ) : !view ? (

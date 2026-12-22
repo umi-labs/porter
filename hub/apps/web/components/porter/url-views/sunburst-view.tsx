@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { fmtNum } from "@/lib/format";
 import type { UrlNode } from "@/lib/url-tree";
 import { weighted } from "./hierarchy";
-import { Breadcrumb, find, Legend, pressable, summary, tone, trail } from "./shared";
+import { Breadcrumb, ERR, find, Legend, pressable, summary, tone, trail } from "./shared";
 import { useWidth } from "./use-width";
 
 const RINGS = 3;
@@ -13,7 +13,7 @@ const RINGS = 3;
 export function SunburstView({ root }: { root: UrlNode }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [focus, setFocus] = useState(root.path);
-  const size = Math.min(width, 640);
+  const size = Math.min(width, 820);
   const radius = size / 2;
   const node = find(root, focus) ?? root;
   const arcs = useMemo(() => {
@@ -50,16 +50,19 @@ export function SunburstView({ root }: { root: UrlNode }) {
             if ((p.x1 - p.x0) * r1 < 1.5) return null;
             const mid = (p.x0 + p.x1) / 2;
             const rm = (r0 + r1) / 2;
-            const label = (p.x1 - p.x0) * rm > 46 && n.children.length > 0;
+            // Label only arcs whose middle can hold the (clipped) name, so neighbours never overlap.
+            const text = n.name.length > 14 ? `${n.name.slice(0, 13)}…` : n.name;
+            const label =
+              n.children.length > 0 && (p.x1 - p.x0) * rm > text.length * 6.2 + 10 && r1 - r0 > 14;
             return (
               <g key={n.path}>
                 <path
                   d={arcPath(p.x0, p.x1, r0, r1)}
                   fill={tone(n)}
                   fillRule="evenodd"
-                  fillOpacity={0.75 - (d.depth - 1) * 0.15}
-                  stroke="var(--card)"
-                  strokeWidth={(p.x1 - p.x0) * r1 > 6 ? 1 : 0}
+                  fillOpacity={1 - (d.depth - 1) * 0.15}
+                  stroke={n.errors ? ERR : "var(--card)"}
+                  strokeWidth={n.errors ? 1.5 : (p.x1 - p.x0) * r1 > 6 ? 1 : 0}
                   className={
                     n.children.length
                       ? "cursor-pointer outline-none focus-visible:stroke-[var(--ring)]"
@@ -79,7 +82,7 @@ export function SunburstView({ root }: { root: UrlNode }) {
                     textAnchor="middle"
                     className="pointer-events-none fill-foreground text-[10px]"
                   >
-                    {n.name.length > 14 ? `${n.name.slice(0, 13)}…` : n.name}
+                    {text}
                   </text>
                 )}
               </g>
@@ -109,7 +112,7 @@ export function SunburstView({ root }: { root: UrlNode }) {
           </text>
         </svg>
       </div>
-      <Legend broken={false} />
+      <Legend />
     </div>
   );
 }

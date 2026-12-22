@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { fmtDateTime } from "@/lib/format";
 import { createShare } from "./actions";
 
 type State = { token?: string; expiresAt?: string; error?: string } | null;
@@ -45,7 +46,7 @@ export function ShareForm({ slug }: { slug: string }) {
       {shown && state?.expiresAt && (
         <section
           aria-labelledby="share-once"
-          className="animate-enter flex flex-col gap-3.5 rounded-xl border-2 border-primary bg-card p-5"
+          className="animate-enter flex flex-col gap-3 rounded-lg border border-primary/50 bg-primary/5 p-4"
         >
           <div className="flex flex-col gap-0.5">
             <h3 id="share-once" className="m-0 text-base font-semibold">
@@ -62,16 +63,14 @@ export function ShareForm({ slug }: { slug: string }) {
                 readOnly
                 value={url}
                 onFocus={(e) => e.currentTarget.select()}
-                className="h-9 bg-muted font-mono text-xs"
+                className="bg-muted font-mono text-xs"
               />
             </div>
             <Button
-              size="lg"
-              className="press h-9"
               onClick={() =>
                 navigator.clipboard?.writeText(url).then(
                   () => setCopied(true),
-                  () => {},
+                  () => setCopied(false),
                 )
               }
             >
@@ -79,9 +78,9 @@ export function ShareForm({ slug }: { slug: string }) {
               {copied ? "Copied" : "Copy link"}
             </Button>
           </div>
-          <span className="text-muted-foreground">Expires {new Date(state.expiresAt).toUTCString()}</span>
+          <span className="text-muted-foreground">Expires {fmtDateTime(new Date(state.expiresAt))}.</span>
           <div className="flex justify-end">
-            <Button variant="outline" className="press" onClick={() => setShown(null)}>
+            <Button variant="outline" onClick={() => setShown(null)}>
               I’ve copied it
             </Button>
           </div>
@@ -119,8 +118,8 @@ export function ShareForm({ slug }: { slug: string }) {
               <NativeSelectOption value="90">90 days</NativeSelectOption>
             </NativeSelect>
           </div>
-          <Button type="submit" disabled={pending} className="press">
-            Create link
+          <Button type="submit" disabled={pending}>
+            {pending ? "Creating…" : "Create link"}
           </Button>
         </div>
         <span className="text-xs text-muted-foreground">

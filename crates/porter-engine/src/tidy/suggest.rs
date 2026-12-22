@@ -251,6 +251,10 @@ fn common_suffix(names: &[String]) -> Vec<String> {
 
 fn plural(w: &str) -> String {
     let vowel = |c: char| "aeiou".contains(c);
+    // Already plural ("cards", "items"): leave it, or "defaultCards" becomes "Default cardses".
+    if w.ends_with('s') && !(w.ends_with("ss") || w.ends_with("us") || w.ends_with("is")) {
+        return w.to_string();
+    }
     if w.ends_with('s') || w.ends_with('x') || w.ends_with("ch") || w.ends_with("sh") {
         format!("{w}es")
     } else if w.ends_with('y') && !w.chars().rev().nth(1).is_some_and(vowel) {
@@ -434,6 +438,16 @@ fn parents(from: &[String], summary: &TypeSummary) -> IndexMap<String, String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn plural_leaves_plurals_alone() {
+        assert_eq!(plural("cards"), "cards");
+        assert_eq!(plural("card"), "cards");
+        assert_eq!(plural("class"), "classes");
+        assert_eq!(plural("category"), "categories");
+        assert_eq!(plural_name("defaultCards"), "default-cards");
+    }
+
     use super::*;
     use crate::mapping::summary::{BlockStats, FieldStats, TypeStats};
 

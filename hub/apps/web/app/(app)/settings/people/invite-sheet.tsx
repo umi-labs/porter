@@ -65,7 +65,7 @@ export function InviteSheet({
             )}
           </div>
           <SheetFooter>
-            <Button type="submit" className="press" disabled={pending || picked.size === 0}>
+            <Button type="submit" disabled={pending || picked.size === 0}>
               {pending ? "Sending…" : email ? "Add" : "Invite"}
             </Button>
           </SheetFooter>

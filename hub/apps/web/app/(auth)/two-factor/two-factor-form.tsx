@@ -54,11 +54,11 @@ export function TwoFactorForm() {
               autoComplete="one-time-code"
               inputMode={backup ? "text" : "numeric"}
               aria-invalid={bad || undefined}
-              className={cn("h-9 font-mono tracking-widest", bad && "animate-shake")}
+              className={cn("font-mono tracking-widest", bad && "animate-shake")}
             />
           </Field>
           {!backup && (
-            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+            <label className="flex min-h-8 cursor-pointer items-center gap-2.5 self-start text-sm text-muted-foreground hover:text-foreground pointer-coarse:min-h-11">
               <input type="checkbox" name="trust" className="size-4 accent-[var(--primary)]" />
               Trust this browser for 30 days
             </label>
@@ -68,15 +68,15 @@ export function TwoFactorForm() {
               {message}
             </p>
           )}
-          <Button type="submit" size="lg" className="press h-10" disabled={busy}>
+          <Button type="submit" size="lg" disabled={busy}>
             {busy ? "Checking…" : "Continue"}
           </Button>
         </FieldGroup>
       </form>
-      <div className="flex flex-wrap justify-between gap-2 text-sm">
+      <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm">
         <button
           type="button"
-          className="press text-muted-foreground hover:text-foreground hover:underline"
+          className="inline-flex min-h-8 items-center rounded-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline pointer-coarse:min-h-11"
           onClick={() => {
             setBackup((b) => !b);
             setMessage("");
@@ -84,7 +84,10 @@ export function TwoFactorForm() {
         >
           {backup ? "Use the app code instead" : "Use a backup code"}
         </button>
-        <Link href="/sign-in" className="text-muted-foreground hover:text-foreground hover:underline">
+        <Link
+          href="/sign-in"
+          className="inline-flex min-h-8 items-center rounded-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline pointer-coarse:min-h-11"
+        >
           Back to sign in
         </Link>
       </div>

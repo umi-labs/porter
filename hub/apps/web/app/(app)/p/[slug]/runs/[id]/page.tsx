@@ -7,6 +7,7 @@ import { ProjectFrame } from "@/components/porter/app-frame";
 import { RunLive } from "@/components/run-live";
 import { roleCan } from "@/lib/permissions";
 import { access } from "@/lib/projects";
+import { runTitle } from "@/lib/run-log";
 import { getRun } from "@/lib/runs";
 import { neededSecrets } from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
@@ -42,19 +43,25 @@ export default async function RunPage({ params }: { params: Promise<{ slug: stri
       role={role}
       user={user}
       active="Overview"
-      page={`Run ${run.id.slice(0, 8)}`}
+      page={runTitle(run)}
       version={snap?.version.number}
     >
       {skipped && skipped.length > 0 && (
-        <p className="mt-0 mb-4 text-muted-foreground">
+        <p className="m-0 text-muted-foreground">
           {skipped.length} item{skipped.length === 1 ? "" : "s"} skipped in v{run.result_version}
           {snap?.version.number === run.result_version ? (
             <>
-              , <Link href={`/p/${slug}/skipped`}>see the list</Link>
+              ,{" "}
+              <Link href={`/p/${slug}/skipped`} className="underline underline-offset-4">
+                see the list
+              </Link>
             </>
           ) : (
             <>
-              ; download <Link href={`/p/${slug}/reports/skipped.html`}>the latest list</Link>
+              ; download{" "}
+              <Link href={`/p/${slug}/reports/skipped.html`} className="underline underline-offset-4">
+                the latest list
+              </Link>
             </>
           )}
           .

@@ -1,5 +1,7 @@
 // No server imports: the run page's client component folds the live event stream with this.
-import type { Summary } from "./stage-state";
+import type { State } from "@/components/porter/chip";
+import { fmtShort } from "./format";
+import { runState, type Summary } from "./stage-state";
 
 export type Ev = { event: string; at?: string; [k: string]: unknown };
 export type Lvl = "info" | "warn" | "error";
@@ -110,6 +112,15 @@ export class RunDigest {
   resultVersion: number | null = null;
   notes: string[] = [];
   stderr: string | null = null;
+  /**
+   * The server's `event: end` has arrived: it comes after every stored event of a finished run. Until then a replay
+   * is still catching up, so nothing may be called stopped, skipped or final.
+   */
+  ended = false;
+
+  end() {
+    this.ended = true;
+  }
 
   add(e: Ev) {
     this.events++;
@@ -175,6 +186,69 @@ export class RunDigest {
     const xs = this.log.slice(-LOG_MAX);
     return onlyProblems ? xs.filter((l) => l.lvl !== "info") : xs;
   }
+}
+
+/** "Analyse", "Schema": one stage-name style everywhere (the CLI's "schema-check" is the overview's "Schema"). */
+export function stageLabel(s: string): string {
+  const n = s === "schema-check" ? "schema" : s;
+  return n.charAt(0).toUpperCase() + n.slice(1);
+}
+
+/**
+ * What a run did and when, for its title and breadcrumb: "Dry run · 22 Dec 00:18", "Apply · …",
+ * "Extract, normalise · …". The id is secondary.
+ */
+export function runTitle(r: {
+  stages: readonly string[] | "all";
+  apply: boolean;
+  created_at: Date | string;
+}) {
+  const kind =
+    r.stages === "all"
+      ? r.apply
+        ? "Apply"
+        : "Dry run"
+      : `${r.stages.map((s, i) => (i ? stageLabel(s).toLowerCase() : stageLabel(s))).join(", ")}${r.apply ? " (apply)" : r.stages.includes("load") ? " (dry run)" : ""}`;
+  return `${kind} · ${fmtShort(new Date(r.created_at))}`;
+}
+
+const CHIP_LABEL: Partial<Record<State, string>> = {
+  clean: "Clean",
+  warnings: "Warnings",
+  errors: "Errors",
+  "dry-run": "Dry run",
+  interrupted: "Interrupted",
+};
+
+/**
+ * One stage's chip. Terminal words ("Didn't run", "Stopped", "Skipped") only once the digest has `ended`: before
+ * that, a finished run's replay is mid-way and a stage it hasn't reached yet is only waiting.
+ */
+export function stageChip(
+  s: StageLive | undefined,
+  name: string,
+  run: { ended: boolean; dryRun: boolean; apply: boolean },
+): { state: State; label: string } {
+  if (!s) {
+    if (run.ended && name === "verify" && run.dryRun) return { state: "skipped", label: "Skipped" };
+    return { state: "not-run", label: run.ended ? "Didn’t run" : "Waiting" };
+  }
+  if (s.status === "running") {
+    const pct = s.total ? `${Math.floor((s.done / s.total) * 100)}%` : null;
+    // Still "running" after the end: it never finished, so it's no longer in progress.
+    if (run.ended) return { state: "interrupted", label: pct ? `Stopped at ${pct}` : "Stopped" };
+    return { state: "running", label: pct ?? "Running" };
+  }
+  const state =
+    runState({
+      id: "",
+      stage: name,
+      startedAt: "",
+      endedAt: "",
+      summary: s.summary ?? null,
+      dryRun: name === "load" && !run.apply,
+    }) ?? "interrupted";
+  return { state, label: CHIP_LABEL[state] ?? state };
 }
 
 /** "4 min 12 s", "38 s", "1 h 3 min". */

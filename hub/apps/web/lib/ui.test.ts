@@ -170,7 +170,8 @@ describe("overview", () => {
   test("every audience: says which version and that it doesn't update live; never a message", () => {
     for (const a of ["staff", "client", "share"] as const) {
       const html = render(a);
-      expect(html).toContain("This page shows v3 as pushed. It doesn’t update until someone pushes again.");
+      expect(html).toContain("v3 · pushed");
+      expect(html).toContain("doesn’t update live");
       expect(html).not.toContain("SECRET-MESSAGE");
     }
     expect(render("staff")).toContain("missing-media");
@@ -181,10 +182,10 @@ describe("overview", () => {
     expect(html.match(/data-state="clean"/g)).toHaveLength(1); // analyse only
   });
   test("an older version's runs with no settings fingerprint read stale; clients keep the dim in plain words", () => {
-    expect(render("staff")).toContain("Stale: ran before settings were recorded");
+    expect(render("staff")).toContain("Analyse and Load are out of date: ran before settings were recorded.");
     const client = render("client");
-    expect(client).toContain("opacity-[.62]");
-    expect(client).toContain("Needs re-running");
+    expect(client).toContain("data-stale");
+    expect(client).toContain("Analyse and Load need re-running.");
     expect(client).not.toContain("settings");
   });
 });
@@ -275,8 +276,8 @@ describe("status banner", () => {
     );
     views.load = { state: "clean", stale: "mapping changed since" };
     const r = snapOf([["1", "load", sum(), 0]], { stage_views: views });
-    expect(r("staff")).toContain("Stale: mapping changed since");
-    expect(r("client")).toContain("Needs re-running");
+    expect(r("staff")).toContain("Load is out of date: mapping changed since.");
+    expect(r("client")).toContain("Load needs re-running.");
     expect(r("client")).not.toContain("mapping");
   });
 });

@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { fmtNum } from "@/lib/format";
 import type { UrlNode } from "@/lib/url-tree";
-import { Legend, pct, summary, tableHref, tone } from "./shared";
+import { ERR, Legend, pct, summary, tableHref, tone } from "./shared";
 import { useWidth } from "./use-width";
 
 type Sim = SimulationNodeDatum & { n: UrlNode; r: number; depth: number };
@@ -79,21 +79,32 @@ export function GraphView({ root, base }: { root: UrlNode; base: string }) {
       .attr("r", (d) => d.r)
       .attr("fill", (d) => tone(d.n))
       .attr("fill-opacity", (d) => (d.depth === 0 ? 1 : 0.8))
-      .attr("stroke", "var(--card)")
-      .attr("stroke-width", 1.5);
+      .attr("stroke", (d) => (d.n.errors ? ERR : "var(--card)"))
+      .attr("stroke-width", (d) => (d.n.errors ? 2.5 : 1.5));
     node.append("title").text((d) => `${d.n.name}\n${summary(d.n)}`);
+    // Label only the biggest sections, so labels don't pile up; the rest have a tooltip and the side panel.
+    const labelled = new Set(
+      [...nodes]
+        .filter((d) => d.n.children.length > 0)
+        .sort((a, b) => b.n.pages - a.n.pages)
+        .slice(0, 24),
+    );
     node
-      .filter((d) => d.r >= 9 || d.depth <= 1)
+      .filter((d) => labelled.has(d))
       .append("text")
       .attr("x", (d) => d.r + 4)
       .attr("y", 4)
-      .attr("class", "fill-foreground text-[11px]")
+      .attr("class", (d) =>
+        d.n.errors ? "fill-err text-[11px] font-semibold" : "fill-foreground text-[11px]",
+      )
       // A halo in the card colour keeps labels readable over lines and neighbours.
       .attr("stroke", "var(--card)")
       .attr("stroke-width", 3)
       .attr("paint-order", "stroke")
       .style("pointer-events", "none")
-      .text((d) => d.n.name);
+      .text(
+        (d) => `${d.n.errors ? "! " : ""}${d.n.name.length > 20 ? `${d.n.name.slice(0, 19)}…` : d.n.name}`,
+      );
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const sim = forceSimulation(nodes)
@@ -225,11 +236,19 @@ export function GraphView({ root, base }: { root: UrlNode; base: string }) {
             <dd className="m-0 tabular-nums">
               {fmtNum(picked.mapped)} ({pct(picked)}%)
             </dd>
-            <dt className="text-muted-foreground">Broken</dt>
-            <dd className="m-0 tabular-nums">{fmtNum(picked.broken)}</dd>
+            <dt className="text-muted-foreground">Open errors</dt>
+            <dd className={`m-0 tabular-nums ${picked.errors ? "font-medium text-err" : ""}`}>
+              {fmtNum(picked.errors)}
+            </dd>
+            {picked.broken > 0 && (
+              <>
+                <dt className="text-muted-foreground">Errored on old site</dt>
+                <dd className="m-0 tabular-nums">{fmtNum(picked.broken)}</dd>
+              </>
+            )}
             {picked.status != null && (
               <>
-                <dt className="text-muted-foreground">Old status</dt>
+                <dt className="text-muted-foreground">Old site status</dt>
                 <dd className="m-0 tabular-nums">{picked.status}</dd>
               </>
             )}
@@ -247,7 +266,7 @@ export function GraphView({ root, base }: { root: UrlNode; base: string }) {
           )}
         </aside>
       </div>
-      <Legend broken={false} />
+      <Legend />
     </div>
   );
 }

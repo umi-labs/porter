@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import type { SignInWay } from "@/lib/account";
 import { authClient } from "@/lib/auth-client";
-import { fmtAgo } from "@/lib/format";
+import { fmtAgo, fmtDateTime } from "@/lib/format";
 
 /** Sign-in methods: link one while signed in, or unlink one (never the last). */
 export function SignInWays({ ways }: { ways: SignInWay[] }) {
@@ -40,7 +40,11 @@ export function SignInWays({ ways }: { ways: SignInWay[] }) {
           <Item key={w.id} size="sm" className="rounded-none border-0 border-t px-4 py-3 first:border-t-0">
             <ItemContent className="min-w-0">
               <ItemTitle className="text-sm font-semibold">{w.label}</ItemTitle>
-              {w.linkedAt && <ItemDescription>Linked {fmtAgo(w.linkedAt)}</ItemDescription>}
+              {w.linkedAt && (
+                <ItemDescription title={fmtDateTime(new Date(w.linkedAt))}>
+                  Linked {fmtAgo(w.linkedAt)}
+                </ItemDescription>
+              )}
             </ItemContent>
             <ItemActions>
               {w.linkedAt ? (
@@ -49,8 +53,6 @@ export function SignInWays({ ways }: { ways: SignInWay[] }) {
                   {w.id !== "credential" && w.accountId && linkedCount > 1 && (
                     <Button
                       variant="ghost"
-                      size="sm"
-                      className="press"
                       disabled={busy === w.id}
                       onClick={() => unlink(w.accountId as string, w.id)}
                     >
@@ -59,13 +61,7 @@ export function SignInWays({ ways }: { ways: SignInWay[] }) {
                   )}
                 </>
               ) : w.linkable ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="press"
-                  disabled={busy === w.id}
-                  onClick={() => link(w.id)}
-                >
+                <Button variant="outline" disabled={busy === w.id} onClick={() => link(w.id)}>
                   Link
                 </Button>
               ) : (

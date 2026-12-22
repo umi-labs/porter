@@ -54,7 +54,7 @@ export function AccessSheet({
             )}
           </div>
           <SheetFooter>
-            <Button type="submit" className="press" disabled={pending}>
+            <Button type="submit" disabled={pending}>
               {pending ? "Saving…" : "Save"}
             </Button>
           </SheetFooter>

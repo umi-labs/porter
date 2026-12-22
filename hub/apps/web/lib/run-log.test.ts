@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { RunDigest, template } from "./run-log";
+import { RunDigest, stageChip, stageLabel, template } from "./run-log";
 
 const issue = (item: string, message: string) => ({
   event: "issue-opened",
@@ -70,5 +70,28 @@ describe("run log digest", () => {
     expect(d.resultVersion).toBe(7);
     expect(d.lastAt).toBe(Date.parse("2026-12-21T10:12:05Z"));
     expect(d.tail(false).at(-1)?.text).toBe("✓ Saved the result as v7");
+  });
+
+  test("a finished run's replay shows nothing terminal until the end arrives, then settles once", () => {
+    const d = new RunDigest();
+    const run = () => ({ ended: d.ended, dryRun: true, apply: false });
+    d.add({ event: "stage-started", stage: "extract" });
+    d.add({ event: "progress", stage: "extract", done: 50, total: 100, label: "assets" });
+    // Mid-replay: extract is still in progress and later stages are only waiting.
+    expect(stageChip(d.stages.extract, "extract", run())).toEqual({ state: "running", label: "50%" });
+    expect(stageChip(d.stages.load, "load", run())).toEqual({ state: "not-run", label: "Waiting" });
+    expect(stageChip(undefined, "verify", run()).label).toBe("Waiting");
+    d.end();
+    expect(stageChip(d.stages.extract, "extract", run())).toEqual({
+      state: "interrupted",
+      label: "Stopped at 50%",
+    });
+    expect(stageChip(d.stages.load, "load", run())).toEqual({ state: "not-run", label: "Didn’t run" });
+    expect(stageChip(undefined, "verify", run())).toEqual({ state: "skipped", label: "Skipped" });
+  });
+
+  test("stage names have one style", () => {
+    expect(stageLabel("analyse")).toBe("Analyse");
+    expect(stageLabel("schema-check")).toBe("Schema");
   });
 });

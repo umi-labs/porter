@@ -1,10 +1,11 @@
 import { getDb } from "@porter-hub/db";
+import { ChevronRightIcon } from "lucide-react";
 import { notFound } from "next/navigation";
-import { PageTitle } from "@/components/porter/frame";
+import { FORM_WIDTH, PageTitle } from "@/components/porter/frame";
 import { buttonVariants } from "@/components/ui/button";
+import { REPORT_INFO, reportTitle } from "@/lib/report-data";
 import { shareAllows } from "@/lib/shares";
 import { listReports } from "@/lib/snapshot-reader";
-import { cn } from "@/lib/utils";
 import { Empty, NoSnapshot, Overview, Section } from "@/lib/view-parts";
 import { loadShare } from "@/lib/views";
 
@@ -29,7 +30,7 @@ export default async function Shared({ params }: { params: Promise<{ token: stri
       {!v.snap ? (
         <NoSnapshot />
       ) : !full ? (
-        <Section title={`Reports from v${v.snap.version.number}`}>
+        <Section title={`Reports from v${v.snap.version.number}`} className={FORM_WIDTH}>
           {listReports(v.snap.dir).length === 0 ? (
             <Empty title="No reports in this version" />
           ) : (
@@ -37,10 +38,24 @@ export default async function Shared({ params }: { params: Promise<{ token: stri
               {listReports(v.snap.dir).map((r) => (
                 <li key={r} className="border-t first:border-t-0">
                   <a
-                    href={`${base}/reports/${encodeURIComponent(r)}`}
-                    className="flex min-h-11 items-center font-medium text-primary hover:underline"
+                    // JSON reports open as a readable page; others (HTML) as they are.
+                    href={
+                      r.endsWith(".json")
+                        ? `${base}/report/${encodeURIComponent(r)}`
+                        : `${base}/reports/${encodeURIComponent(r)}`
+                    }
+                    className="group flex min-h-14 items-center gap-3 rounded-sm py-2"
                   >
-                    {r}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="font-medium text-foreground group-hover:text-primary group-hover:underline underline-offset-4">
+                        {reportTitle(r)}
+                      </span>
+                      {REPORT_INFO[r]?.about && (
+                        <span className="text-sm text-muted-foreground">{REPORT_INFO[r].about}</span>
+                      )}
+                    </span>
+                    <code className="text-xs text-muted-foreground max-sm:hidden">{r}</code>
+                    <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden="true" />
                   </a>
                 </li>
               ))}
@@ -50,16 +65,10 @@ export default async function Shared({ params }: { params: Promise<{ token: stri
       ) : (
         <>
           <nav aria-label="Shared project" className="flex gap-2">
-            <a
-              href={`${base}/issues`}
-              className={cn(buttonVariants({ variant: "outline", size: "lg" }), "press")}
-            >
+            <a href={`${base}/issues`} className={buttonVariants({ variant: "outline" })}>
               Issues
             </a>
-            <a
-              href={`${base}/urls`}
-              className={cn(buttonVariants({ variant: "outline", size: "lg" }), "press")}
-            >
+            <a href={`${base}/urls`} className={buttonVariants({ variant: "outline" })}>
               URLs
             </a>
           </nav>
