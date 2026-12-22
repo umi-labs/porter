@@ -73,7 +73,7 @@ describe("pagination", () => {
   test("repos: follows every page, sorted, then cached for 5 minutes", async () => {
     const r = (n: string, priv = true) => ({ full_name: n, default_branch: "main", private: priv });
     const gh = github({
-      "/user/repos?per_page=100&sort=full_name": {
+      "/user/repos?per_page=100&sort=full_name&affiliation=organization_member": {
         body: [r("umi/b"), r("umi/a")],
         next: "/user/repos?page=2",
       },

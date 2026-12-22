@@ -67,7 +67,10 @@ export const clearRepoCache = () => {
   repoCache = null;
 };
 
-/** Every repo the token can read (a fine-grained token lists only what it was granted), cached 5 minutes. */
+/**
+ * The organisation repos the token can read, cached 5 minutes. Without the affiliation filter GitHub also returns
+ * the token owner's personal public repos, even for a fine-grained token that belongs to the organisation.
+ */
 export async function listRepos(
   env: Env = process.env,
   fetchImpl: typeof fetch = fetch,
@@ -79,7 +82,7 @@ export async function listRepos(
     return { ok: true, repos: repoCache.repos };
   try {
     const raw = await allPages<{ full_name: string; default_branch: string; private: boolean }>(
-      "/user/repos?per_page=100&sort=full_name",
+      "/user/repos?per_page=100&sort=full_name&affiliation=organization_member",
       token,
       fetchImpl,
     );
