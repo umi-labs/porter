@@ -172,7 +172,7 @@ export function RunLive({
   const startedAt = ms(run.started_at);
   const quietFor = now - (digest.lastAt ?? startedAt ?? now);
   const canAgain = canRun && !run.apply && over;
-  const secretsHref = `/p/${slug}/settings#secrets`;
+  const secretsHref = `/p/${slug}/settings?tab=secrets`;
   const chipCtx = { ended, dryRun: isDryRun(run), apply: run.apply };
 
   const elapsed = (s: StageLive | undefined) => {

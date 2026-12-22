@@ -278,7 +278,7 @@ function nextStep(x: {
     return {
       title: `add ${x.missing.length === 1 ? "the run secret" : `${x.missing.length} run secrets`} porter.toml names.`,
       body: "A run fails at the stage that reads them.",
-      action: x.canSecrets ? stepLink(`${p}/settings#secrets`, "Add run secrets") : undefined,
+      action: x.canSecrets ? stepLink(`${p}/settings?tab=secrets`, "Add run secrets") : undefined,
     };
   if (last?.state === "failed")
     return {
@@ -296,7 +296,7 @@ function nextStep(x: {
     return {
       title: "show the client.",
       body: "Review the issues and URLs, then send a read-only share link (or invite them under Settings).",
-      action: stepLink(`${p}/settings#shares`, "Create a share link"),
+      action: stepLink(`${p}/settings?tab=shares`, "Create a share link"),
     };
   return null;
 }

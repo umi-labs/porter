@@ -8,6 +8,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { invite, removeMember, resend, revoke, setRole } from "./actions";
+import { MEMBER_COLS } from "./columns";
 
 export const ROLES = ["owner", "developer", "viewer", "client"] as const;
 const ROLE_HINT: Record<string, string> = {
@@ -16,7 +17,7 @@ const ROLE_HINT: Record<string, string> = {
   viewer: "reads everything, changes nothing",
   client: "overview, reports and uploads only",
 };
-const row = "flex flex-wrap items-center gap-x-3 gap-y-2 border-t py-3 first:border-t-0";
+const row = "flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-4 py-3";
 
 type Member = { userId: string; name: string; email: string; role: string };
 
@@ -50,16 +51,27 @@ export function MemberRow({
     });
   const who = me ? "yourself" : m.name || m.email;
   return (
-    <li className={row}>
-      <span className="flex min-w-[200px] flex-1 flex-col">
-        <span className="font-medium break-words">
-          {m.name || m.email}
-          {me && <span className="font-normal text-muted-foreground"> (you)</span>}
-        </span>
-        <span className="text-xs break-all text-muted-foreground">{m.email}</span>
+    <li className={cn(row, MEMBER_COLS)}>
+      <span className="w-full font-medium break-words">
+        {m.name || m.email}
+        {me && <span className="font-normal text-muted-foreground"> (you)</span>}
       </span>
-      <span className="flex flex-wrap items-center gap-2">
-        {note && (
+      <span className="w-full break-all text-muted-foreground">{m.email}</span>
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+        <NativeSelect
+          value={role}
+          disabled={pending || lastOwner}
+          title={lastOwner ? "A project needs at least one owner" : ROLE_HINT[role]}
+          aria-label={`Role for ${m.name || m.email}`}
+          onChange={(e) => apply(e.target.value, role)}
+        >
+          {ROLES.map((r) => (
+            <NativeSelectOption key={r} value={r}>
+              {r}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        {note ? (
           <span
             role={note.error ? "alert" : "status"}
             className={cn("animate-enter text-sm", note.error ? "text-destructive" : "text-muted-foreground")}
@@ -76,20 +88,11 @@ export function MemberRow({
               </Button>
             )}
           </span>
+        ) : (
+          <span className="inline-block text-muted-foreground first-letter:uppercase">{ROLE_HINT[role]}</span>
         )}
-        <NativeSelect
-          value={role}
-          disabled={pending || lastOwner}
-          title={lastOwner ? "A project needs at least one owner" : ROLE_HINT[role]}
-          aria-label={`Role for ${m.name || m.email}`}
-          onChange={(e) => apply(e.target.value, role)}
-        >
-          {ROLES.map((r) => (
-            <NativeSelectOption key={r} value={r}>
-              {r}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+      </span>
+      <span className="flex justify-end">
         {lastOwner ? (
           <span className="text-xs text-muted-foreground">Only owner</span>
         ) : (
