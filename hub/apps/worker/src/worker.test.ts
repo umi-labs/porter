@@ -61,14 +61,19 @@ const MEDIA_SHA = createHash("sha256").update(MEDIA).digest("hex");
 const sha = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 /** porter init + a wxr connector (+ extra toml), packed and stored as the next version. */
-async function storeVersion(extraToml = "", media: string[] = [], wxr = true) {
+async function storeVersion(
+  extraToml = "",
+  media: string[] = [],
+  wxr = true,
+  edit: (toml: string) => string = (t) => t,
+) {
   const dir = mkdtempSync(join(tmp, "fixture-"));
   execFileSync(PORTER, ["--json", "--project", dir, "init", "--adapter", "wordpress", "demo"]);
   copyFileSync(WXR, join(dir, "export.xml"));
   const wxrBlock = wxr ? `\n[[connectors]]\nkind = "wxr"\npath = "export.xml"\n` : "";
   writeFileSync(
     join(dir, "porter.toml"),
-    `${readFileSync(join(dir, "porter.toml"), "utf8")}${wxrBlock}${extraToml}`,
+    edit(`${readFileSync(join(dir, "porter.toml"), "utf8")}${wxrBlock}${extraToml}`),
   );
   const out = join(tmp, `${randomUUID()}.tar.zst`);
   await packTarZst(dir, out);
@@ -813,5 +818,100 @@ describe("issue resolutions made on the hub", () => {
     const [row] = await conn.db.select().from(issueResolution).where(eq(issueResolution.id, x.id));
     expect(row.appliedAt).toBeNull();
     await conn.db.delete(issueResolution).where(eq(issueResolution.id, x.id));
+  });
+});
+
+describe("Payload site repo", () => {
+  const LAPTOP = "/Users/someone/kirker-payload/src";
+  const withLaptopDir = (t: string) =>
+    t.replace("[destination]\n", `[destination]\nconfig_dir = "${LAPTOP}"\n`);
+  const TOKEN = "github_pat_test_0123456789abcdef";
+  let gitBase: string;
+  let head: string;
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@x.test", ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    }).trim();
+  const setSite = (repo: string | null, branch: string | null = null, dir: string | null = null) =>
+    conn.db
+      .update(project)
+      .set({ siteRepo: repo, siteBranch: branch, siteDir: dir })
+      .where(eq(project.id, pid));
+
+  beforeAll(() => {
+    const root = mkdtempSync(join(tmp, "git-"));
+    gitBase = `file://${root}`;
+    const work = join(root, "work");
+    mkdirSync(join(work, "src"), { recursive: true });
+    writeFileSync(join(work, "src", "payload.config.ts"), "export default {}\n");
+    git(work, "init", "-q", "-b", "prod");
+    git(work, "add", ".");
+    git(work, "commit", "-q", "-m", "site");
+    head = git(work, "rev-parse", "HEAD");
+    mkdirSync(join(root, "umi-labs"));
+    git(root, "clone", "-q", "--bare", work, join(root, "umi-labs", "site.git"));
+  });
+  afterAll(() => setSite(null));
+
+  test("cloned beside the project; the run's config_dir points into it; the stored porter.toml is the original", async () => {
+    await setSite("umi-labs/site", "prod");
+    const v = await storeVersion("", [], true, withLaptopDir);
+    const seen = join(tmp, `seen-${randomUUID()}`);
+    const bin = fakePorter(
+      `case "$*" in *" analyse") cp porter.toml "${seen}.toml"; ls ../site/src > "${seen}.ls";; esac`,
+    );
+    const { run: r, list } = await runOn(v, ["analyse"], { bin, settings: { gitBase, githubToken: TOKEN } });
+    expect(r.state).toBe("finished");
+    expect(readFileSync(`${seen}.toml`, "utf8")).toContain('config_dir = "../site/src"');
+    expect(readFileSync(`${seen}.ls`, "utf8").trim()).toBe("payload.config.ts");
+    const note = list.find((e) => e.kind === "site-repo");
+    expect(note).toMatchObject({
+      event: "hub-note",
+      repo: "umi-labs/site",
+      branch: "prod",
+      sha: head,
+      dir: "src",
+      message: `Payload schema from umi-labs/site@${head.slice(0, 7)} (src)`,
+    });
+    const { dir } = await snapshotOf(r.resultVersionId as string);
+    const stored = readFileSync(join(dir, "porter.toml"), "utf8");
+    expect(stored).toContain(`config_dir = "${LAPTOP}"`);
+    expect(stored).not.toContain("../site");
+    expect(existsSync(join(dir, "site"))).toBe(false);
+    expect(JSON.stringify(list)).not.toContain(TOKEN);
+  });
+
+  test("a clone that fails fails the run in words, without the token", async () => {
+    await setSite("umi-labs/site", "no-such-branch");
+    const a = await runOn(v1, ["analyse"], { settings: { gitBase, githubToken: TOKEN } });
+    expect(a.run.state).toBe("failed");
+    expect(a.run.resultVersionId).toBeNull();
+    expect(a.run.error).toMatch(
+      /^couldn't clone the Payload site repo umi-labs\/site \(branch no-such-branch\): the repo or branch doesn't exist, or PORTER_GITHUB_TOKEN can't read it/,
+    );
+    expect(a.run.error).not.toContain(TOKEN);
+
+    await setSite("umi-labs/missing");
+    const b = await runOn(v1, ["analyse"], { settings: { gitBase, githubToken: "" } });
+    expect(b.run.error).toContain("PORTER_GITHUB_TOKEN is not set on the worker");
+
+    await setSite("umi-labs/site", null, "apps/web/src");
+    const c = await runOn(v1, ["analyse"], { settings: { gitBase } });
+    expect(c.run.error).toBe(
+      "the Payload site repo umi-labs/site has no folder apps/web/src; fix the folder in Settings",
+    );
+  });
+
+  test("no setting and a laptop config_dir: a note pointing to Settings before porter runs", async () => {
+    await setSite(null);
+    const v = await storeVersion("", [], true, withLaptopDir);
+    const { list } = await runOn(v, ["schema-check"]);
+    const note = list.find((e) => e.kind === "config-dir-missing");
+    expect(String(note?.message)).toContain("set the Payload site repo in Settings");
+    // Not for stages that don't read the schema.
+    const { list: l2 } = await runOn(v, ["analyse"]);
+    expect(l2.some((e) => e.kind === "config-dir-missing")).toBe(false);
   });
 });

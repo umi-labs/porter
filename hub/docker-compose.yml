@@ -40,6 +40,8 @@ services:
       # Also used by web: listing Foundry's sites for the "Foundry site" picker (same connection and token).
       FOUNDRY_WEBHOOK_URL: ${FOUNDRY_WEBHOOK_URL:-}
       FOUNDRY_WEBHOOK_TOKEN: ${FOUNDRY_WEBHOOK_TOKEN:-}
+      # Optional on web: checks the Payload site repo and branch when it's saved in Settings.
+      PORTER_GITHUB_TOKEN: ${PORTER_GITHUB_TOKEN:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       STAFF_ORG_SLUG: ${STAFF_ORG_SLUG:-umi}
@@ -76,6 +78,8 @@ services:
       <<: *common-env
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
       WORKER_SCRATCH_DIR: /var/lib/porter-worker
+      # Read-only GitHub token: runs clone each project's Payload site repo for schema check and load.
+      PORTER_GITHUB_TOKEN: ${PORTER_GITHUB_TOKEN:-}
       # Foundry hub's Porter webhook (Integrations → Porter → Set up notifications); both or neither.
       FOUNDRY_WEBHOOK_URL: ${FOUNDRY_WEBHOOK_URL:-}
       FOUNDRY_WEBHOOK_TOKEN: ${FOUNDRY_WEBHOOK_TOKEN:-}

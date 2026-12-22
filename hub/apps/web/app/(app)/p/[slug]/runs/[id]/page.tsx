@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getDb, projectVersion } from "@porter-hub/db";
-import { and, eq } from "drizzle-orm";
+import { getDb, projectVersion, runEvent } from "@porter-hub/db";
+import { parseSiteRepo } from "@porter-hub/porter/site-repo";
+import { and, eq, sql } from "drizzle-orm";
 import Link from "next/link";
 import { ProjectFrame } from "@/components/porter/app-frame";
 import { RunLive } from "@/components/run-live";
@@ -37,6 +38,24 @@ export default async function RunPage({ params }: { params: Promise<{ slug: stri
           .where(and(eq(projectVersion.projectId, project.id), eq(projectVersion.number, run.result_version)))
       : [];
   const skipped = result ? readSkipped(await versionDir(result)) : null;
+  // Which commit of the Payload site the run read its schema from (the worker's site-repo note).
+  const [note] = await db
+    .select({ e: runEvent.event })
+    .from(runEvent)
+    .where(and(eq(runEvent.runId, run.id), sql`${runEvent.event}->>'kind' = 'site-repo'`))
+    .limit(1);
+  const n = note?.e as { repo?: unknown; branch?: unknown; sha?: unknown; dir?: unknown } | undefined;
+  const site =
+    typeof n?.repo === "string" && typeof n.sha === "string" && /^[0-9a-f]{7,64}$/.test(n.sha)
+      ? (() => {
+          const p = parseSiteRepo({
+            repo: n.repo,
+            branch: typeof n.branch === "string" ? n.branch : null,
+            dir: typeof n.dir === "string" ? n.dir : null,
+          });
+          return p.ok ? { ...p.value, sha: n.sha } : null;
+        })()
+      : null;
   return (
     <ProjectFrame
       project={project}
@@ -46,6 +65,23 @@ export default async function RunPage({ params }: { params: Promise<{ slug: stri
       page={runTitle(run)}
       version={snap?.version.number}
     >
+      {site && (
+        <p className="m-0 text-muted-foreground">
+          Payload schema from{" "}
+          <a
+            href={`https://github.com/${site.repo}/commit/${site.sha}`}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="underline underline-offset-4"
+          >
+            <code className="text-xs">
+              {site.repo}
+              {site.branch ? `@${site.branch}` : ""} {site.sha.slice(0, 7)}
+            </code>
+          </a>{" "}
+          (<code className="text-xs">{site.dir}</code>).
+        </p>
+      )}
       {skipped && skipped.length > 0 && (
         <p className="m-0 text-muted-foreground">
           {skipped.length} item{skipped.length === 1 ? "" : "s"} skipped in v{run.result_version}

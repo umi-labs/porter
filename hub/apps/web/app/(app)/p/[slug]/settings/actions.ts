@@ -6,6 +6,7 @@ import * as svc from "@/lib/projects";
 import * as secrets from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
 import * as shares from "@/lib/shares";
+import * as siteRepo from "@/lib/site-repo";
 
 const done = (slug: string) => revalidatePath(`/p/${slug}/settings`);
 const str = (f: FormData, k: string) => String(f.get(k) ?? "");
@@ -102,6 +103,26 @@ export async function setFoundry(slug: string, _prev: unknown, f: FormData) {
     return { saved: r.foundryRef };
   } catch (e) {
     if (e instanceof svc.HttpError) return { error: e.message };
+    throw e;
+  }
+}
+
+/** The Payload site repo runs clone for `config_dir`. */
+export async function setSiteRepo(slug: string, _prev: unknown, f: FormData) {
+  try {
+    const clear = !!f.get("clear");
+    const r = await siteRepo.setSiteRepo(getDb(), await requireUser(), slug, {
+      repo: clear ? "" : str(f, "repo"),
+      branch: str(f, "branch"),
+      dir: str(f, "dir"),
+    });
+    done(slug);
+    return {
+      saved: r.repo ? `${r.repo}${r.branch ? `@${r.branch}` : ""} (${r.dir})` : null,
+      warning: r.warning,
+    };
+  } catch (e) {
+    if (e instanceof svc.HttpError) return { error: e.message, at: Date.now() };
     throw e;
   }
 }
