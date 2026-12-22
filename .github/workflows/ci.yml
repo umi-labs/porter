@@ -112,3 +112,31 @@ jobs:
       - name: Payload log on failure
         if: failure()
         run: cat tests/payload-app/payload-dev.log
+
+  hub:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: hub/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # as hub/Dockerfile
+          cache: pnpm
+          cache-dependency-path: hub/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test # starts its own Postgres and MinIO
+
+  # The production web image, which a push to prod deploys. The worker image also needs a release build of porter,
+  # so it isn't built here.
+  hub-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f hub/Dockerfile --target web .
