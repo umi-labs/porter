@@ -226,12 +226,13 @@ describe("worker", () => {
     expect(list.every((e) => String(e.event).startsWith("hub-") || e.v === 1)).toBe(true);
     expect(names.at(-1)).toBe("hub-result");
 
-    // Result: latest+1, linked, original porter.toml, project.db + raw/, no media/, media still referenced.
+    // Result: latest+1, linked, porter.toml, project.db + raw/, no media/, media still referenced.
     expect(r.resultVersionId).toBeTruthy();
     const { v, dir } = await snapshotOf(r.resultVersionId as string);
     expect(v.number).toBe(v1.number + 1);
     expect(v.message).toBe(`remote run ${r.id} of v${v1.number}`);
     expect(existsSync(join(dir, "project.db"))).toBe(true);
+    expect(readFileSync(join(dir, "porter.toml"), "utf8")).toContain("[mapping"); // seeded by analyse
     expect(existsSync(join(dir, "raw"))).toBe(true);
     expect(existsSync(join(dir, "media"))).toBe(false);
     expect((v.summary as { event?: string }).event).toBe("status");
@@ -904,7 +905,7 @@ describe("Payload site repo", () => {
   });
   afterAll(() => setSite(null));
 
-  test("cloned beside the project; the run's config_dir points into it; the stored porter.toml is the original", async () => {
+  test("cloned beside the project; the run's config_dir points into it; the stored porter.toml keeps its own config_dir and porter's mapping", async () => {
     await setSite("umi-labs/site", "prod");
     const v = await storeVersion("", [], true, withLaptopDir);
     const seen = join(tmp, `seen-${randomUUID()}`);
@@ -928,6 +929,8 @@ describe("Payload site repo", () => {
     const stored = readFileSync(join(dir, "porter.toml"), "utf8");
     expect(stored).toContain(`config_dir = "${LAPTOP}"`);
     expect(stored).not.toContain("../site");
+    // What analyse wrote into porter.toml (a [mapping] starting point) is kept, so the next run has it.
+    expect(stored).toContain("[mapping");
     expect(existsSync(join(dir, "site"))).toBe(false);
     expect(JSON.stringify(list)).not.toContain(TOKEN);
   });

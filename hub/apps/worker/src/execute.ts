@@ -25,6 +25,7 @@ import {
   type Exit,
   gitEnv,
   KILL_AFTER_MS,
+  keepRunEdits,
   parseSiteRepo,
   redactor,
   SITE_CLONE,
@@ -449,8 +450,7 @@ export async function execute(db: Db, r: Run, s: Settings) {
     const runEnv: Record<string, string> = { ...env, ...values };
 
     // ---- the Payload site repo: cloned beside the project (never packed), config_dir pointed into it ----
-    // The stored views are judged against the original porter.toml with only config_dir swapped, like the runs.
-    let statusToml = originalToml;
+    let siteCfg: string | undefined;
     const [proj] = await db
       .select({
         repo: project.siteRepo,
@@ -488,7 +488,7 @@ export async function execute(db: Db, r: Run, s: Settings) {
       const cfg = siteConfigDir(site.value.dir);
       const current = await readFile(join(dir, "porter.toml"), "utf8");
       await writeFile(join(dir, "porter.toml"), withConfigDir(current, cfg), { mode: 0o600 });
-      statusToml = Buffer.from(withConfigDir(originalToml.toString("utf8"), cfg));
+      siteCfg = cfg;
       const { repo, branch } = site.value;
       events.push({
         event: "hub-note",
@@ -515,6 +515,8 @@ export async function execute(db: Db, r: Run, s: Settings) {
     // Issue resolutions made on the hub since the last run: into project.db before any stage, so they hold for
     // this run's stages and ride along in its result. Marked applied only when that result commits.
     const resolved = await applyResolutions(db, r.projectId, dir, s.bin, env, events.push);
+
+    const givenToml = await readFile(join(dir, "porter.toml"), "utf8");
 
     // ---- run porter, one invocation per stage (or one `porter run` for all) ----
     const stages = r.stages[0] === "all" ? "all" : (r.stages as StageName[]);
@@ -550,14 +552,31 @@ export async function execute(db: Db, r: Run, s: Settings) {
     if (last.error) return await finish(o.state, o.exitCode, o.error); // could not even start
 
     // ---- result: pack, upload, then commit the version and the final state in one transaction ----
-    await commitResult(db, r, base, dir, scratch, originalToml, statusToml, s.bin, env, o, resolved, {
-      note: events.push,
-      insertIn: events.insertIn,
-      holdLease,
-      finishIn,
-      finish,
-      flush: events.flush,
-    });
+    const ranToml = await readFile(join(dir, "porter.toml"), "utf8");
+    const keptToml = keepRunEdits(originalToml.toString("utf8"), givenToml, ranToml);
+    // The stored views are judged against the kept porter.toml with only config_dir swapped, like the runs.
+    const statusToml = siteCfg ? withConfigDir(keptToml, siteCfg) : keptToml;
+    await commitResult(
+      db,
+      r,
+      base,
+      dir,
+      scratch,
+      Buffer.from(keptToml),
+      Buffer.from(statusToml),
+      s.bin,
+      env,
+      o,
+      resolved,
+      {
+        note: events.push,
+        insertIn: events.insertIn,
+        holdLease,
+        finishIn,
+        finish,
+        flush: events.flush,
+      },
+    );
   } catch (e) {
     console.error(`run ${r.id}:`, redact(String((e as Error)?.stack ?? e)));
     if (!lost) await finish("failed", null, `hub error: ${(e as Error).message}`).catch(() => {});
@@ -620,7 +639,7 @@ async function commitResult(
   base: typeof projectVersion.$inferSelect,
   dir: string,
   scratch: string,
-  originalToml: Buffer,
+  keptToml: Buffer,
   statusToml: Buffer,
   bin: string,
   env: Record<string, string>,
@@ -685,9 +704,10 @@ async function commitResult(
   );
   const kept = [...have, ...fresh.map((f) => f.sha256)];
 
-  // The snapshot keeps the original porter.toml (never the stripped copy) and leaves media/ and uploads/ out.
+  // The snapshot gets the project's porter.toml plus what porter added to it (never the hub's temporary edits), and
+  // leaves media/ and uploads/ out.
   const out = join(scratch, "result.tar.zst");
-  await packTarZst(dir, out, (rel) => rel === "media" || rel === "uploads", { "porter.toml": originalToml });
+  await packTarZst(dir, out, (rel) => rel === "media" || rel === "uploads", { "porter.toml": keptToml });
   const snapshotSha256 = await sha256File(out);
   const { size } = await stat(out);
   const snapshotKey = keys.snapshot(r.projectId, r.id);

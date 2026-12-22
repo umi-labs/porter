@@ -1,6 +1,15 @@
 import { parse } from "smol-toml";
 import { describe, expect, test } from "vitest";
-import { addSkip, applySetup, readSetup, removeSkip, secretRefs, skipEntries, uploadRefs } from "./config";
+import {
+  addSkip,
+  applySetup,
+  keepRunEdits,
+  readSetup,
+  removeSkip,
+  secretRefs,
+  skipEntries,
+  uploadRefs,
+} from "./config";
 
 const ID = "0193c1a2-7b3c-7d4e-8f90-123456789abc";
 
@@ -215,5 +224,25 @@ to = "/y"
     expect(() => removeSkip(`[[skip]]\nid = "a"\nreason = """\n[not a header]\n"""\n`, "a")).toThrow(
       /raw editor/,
     );
+  });
+});
+
+describe("keepRunEdits", () => {
+  const original = '# mine\n[destination]\nconfig_dir = "/laptop/src"\n';
+  const given = '[destination]\nconfig_dir = "../site/src"\n';
+  const added = '\n[mapping.types.opera.fields]\nheroImage = { to = "heroImage" }\n\n[[tidy]]\nid = "x"\n';
+
+  test("nothing written by porter: the original, byte for byte", () => {
+    expect(keepRunEdits(original, given, given)).toBe(original);
+  });
+  test("no hub edits: porter's file as it is, comments included", () => {
+    expect(keepRunEdits(original, original, original + added)).toBe(original + added);
+  });
+  test("both: porter's mapping and tidy rules, without the hub's config_dir", () => {
+    expect(parse(keepRunEdits(original, given, given + added))).toEqual({
+      destination: { config_dir: "/laptop/src" },
+      mapping: { types: { opera: { fields: { heroImage: { to: "heroImage" } } } } },
+      tidy: [{ id: "x" }],
+    });
   });
 });
