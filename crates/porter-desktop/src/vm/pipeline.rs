@@ -8,6 +8,8 @@ use porter_engine::session::{
 };
 use porter_model::{Issue, Severity, Stage};
 
+use super::words::{count, num};
+
 pub type Progress = (u64, Option<u64>, String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,14 +66,31 @@ impl StageRow {
     pub fn counts(&self) -> Option<String> {
         let s = self.summary.as_ref()?;
         Some(if self.dry_run {
-            format!("would write {} · {} failed · 0 written", s.done, s.failed)
-        } else {
             format!(
-                "{} done · {} failed · {} errors · {} warnings",
-                s.done, s.failed, s.errors, s.warnings
+                "would write {} · {} failed · 0 written",
+                num(s.done),
+                num(s.failed)
             )
+        } else {
+            counts_line(s)
         })
     }
+}
+
+/// What a run did, zeros left out: "86,966 done · 189 warnings".
+pub fn counts_line(s: &Summary) -> String {
+    let parts = [
+        (s.done, format!("{} done", num(s.done))),
+        (s.failed, format!("{} failed", num(s.failed))),
+        (s.errors, count(s.errors, "error")),
+        (s.warnings, count(s.warnings, "warning")),
+    ];
+    parts
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(_, s)| s)
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// How long a closing window waits for a cancelled run to reach a safe point.
@@ -92,6 +111,8 @@ pub enum CloseStep {
 #[derive(Default)]
 pub struct Pipeline {
     pub overview: Option<Overview>,
+    /// Why the stored state could not be read, when it could not.
+    pub overview_error: Option<String>,
     /// The run in flight (or refused); None when idle.
     plan: Option<RunPlan>,
     pub cancelling: bool,
@@ -145,14 +166,10 @@ fn chip_label(
         },
         StageState::Clean if stage == Stage::Load => "Clean · written".into(),
         StageState::Clean => "Clean".into(),
-        StageState::Warnings => match n(|s| s.warnings) {
-            1 => "Done · 1 warning".into(),
-            w => format!("Done · {w} warnings"),
-        },
+        StageState::Warnings => format!("Done · {}", count(n(|s| s.warnings), "warning")),
         StageState::Errors => match (n(|s| s.errors), n(|s| s.failed)) {
-            (0, f) => format!("{f} failed"),
-            (1, _) => "1 error".into(),
-            (e, _) => format!("{e} errors"),
+            (0, f) => format!("{} failed", num(f)),
+            (e, _) => count(e, "error"),
         },
         StageState::DryRun => "Dry run · nothing written".into(),
         StageState::CouldNotRun(_) => "Failed".into(),
@@ -276,9 +293,13 @@ impl Pipeline {
         match o {
             Ok(o) => {
                 self.overview = Some(o);
+                self.overview_error = None;
                 None
             }
-            Err(e) => Some(format!("error: {e}")),
+            Err(e) => {
+                self.overview_error = Some(e.clone());
+                Some(format!("error: {e}"))
+            }
         }
     }
 
@@ -360,7 +381,7 @@ impl Pipeline {
                         .filter(|r| idx(*r) < i && !(*r == Stage::Load && self.dry_load));
                     stale = match live {
                         Some(up) if stored.is_some() => Some(format!("{} is re-running", name(up))),
-                        _ => view.stale.clone(),
+                        _ => view.stale.as_deref().map(super::words::stale),
                     };
                     view.state.clone()
                 };
@@ -370,9 +391,9 @@ impl Pipeline {
                 let progress = self.progress[i].as_ref();
                 let status = match (progress, &state) {
                     (Some((done, Some(total), label)), _) => {
-                        format!("running {done}/{total} {label}")
+                        format!("{} of {} {label}", num(*done), num(*total))
                     }
-                    (Some((done, None, label)), _) => format!("running {done} {label}"),
+                    (Some((done, None, label)), _) => format!("{} {label}", num(*done)),
                     (None, StageState::Running) if self.cancelling => "cancelling…".into(),
                     (None, StageState::Running) => "starting…".into(),
                     (None, StageState::CouldNotRun(e)) => e.clone(),
@@ -421,47 +442,32 @@ pub fn relative_time(iso: &str, now: chrono::DateTime<chrono::Utc>) -> String {
     }
 }
 
-/// Open issues per kind with the worst severity in each, most severe kinds first.
-#[derive(Clone, Debug, PartialEq)]
+/// Open issues of one kind, by severity: never one severity's label on another's count.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct KindCount {
     pub kind: String,
-    pub total: u64,
-    pub worst: Severity,
+    pub errors: u64,
+    pub warnings: u64,
+    pub infos: u64,
 }
 
+/// Kinds with the most errors first, then warnings, then info.
 pub fn issues_by_kind(issues: &[Issue]) -> Vec<KindCount> {
-    let rank = |s: Severity| match s {
-        Severity::Error => 0,
-        Severity::Warning => 1,
-        Severity::Info => 2,
-    };
-    let mut out: Vec<KindCount> = vec![];
+    let mut by: std::collections::BTreeMap<String, KindCount> = Default::default();
     for i in issues {
-        let kind = serde_json::to_value(i.kind)
-            .ok()
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_default();
-        match out.iter_mut().find(|k| k.kind == kind) {
-            Some(k) => {
-                k.total += 1;
-                if rank(i.severity) < rank(k.worst) {
-                    k.worst = i.severity;
-                }
-            }
-            None => out.push(KindCount {
-                kind,
-                total: 1,
-                worst: i.severity,
-            }),
+        let kind = super::issues::kind_name(i.kind);
+        let k = by.entry(kind.clone()).or_insert(KindCount {
+            kind,
+            ..Default::default()
+        });
+        match i.severity {
+            Severity::Error => k.errors += 1,
+            Severity::Warning => k.warnings += 1,
+            Severity::Info => k.infos += 1,
         }
     }
-    out.sort_by(|a, b| {
-        (rank(a.worst), std::cmp::Reverse(a.total), &a.kind).cmp(&(
-            rank(b.worst),
-            std::cmp::Reverse(b.total),
-            &b.kind,
-        ))
-    });
+    let mut out: Vec<_> = by.into_values().collect();
+    out.sort_by_key(|k| std::cmp::Reverse((k.errors, k.warnings, k.infos)));
     out
 }
 
@@ -586,7 +592,7 @@ mod tests {
             total: Some(10),
             label: "items".into(),
         });
-        assert_eq!(row(&p, Stage::Normalise).status, "running 3/10 items");
+        assert_eq!(row(&p, Stage::Normalise).status, "3 of 10 items");
         assert_eq!(row(&p, Stage::Normalise).label, "Running · 30%");
         // Downstream results are about to be old: dimmed, with why.
         assert_eq!(
@@ -680,11 +686,8 @@ mod tests {
         // The old result, not a new state: same chip, same counts, plus why.
         assert_eq!(n.state, StageState::Errors);
         assert_eq!(n.label, "3 errors");
-        assert_eq!(n.stale.as_deref(), Some("extract re-ran since"));
-        assert_eq!(
-            n.counts().as_deref(),
-            Some("5 done · 2 failed · 3 errors · 0 warnings")
-        );
+        assert_eq!(n.stale.as_deref(), Some("Extract has run again since"));
+        assert_eq!(n.counts().as_deref(), Some("5 done · 2 failed · 3 errors"));
         assert_eq!(row(&p, Stage::Extract).stale, None);
     }
 
@@ -707,7 +710,10 @@ mod tests {
             ],
             ..Default::default()
         }));
-        assert_eq!(p.load_stale().as_deref(), Some("normalise re-ran since"));
+        assert_eq!(
+            p.load_stale().as_deref(),
+            Some("Normalise has run again since")
+        );
         // A load that is not a dry run is not "the dry run".
         p.overview_landed(Ok(Overview {
             last_runs: vec![
@@ -781,13 +787,15 @@ mod tests {
             [
                 KindCount {
                     kind: "unresolved-link".into(),
-                    total: 2,
-                    worst: Severity::Error
+                    errors: 1,
+                    warnings: 0,
+                    infos: 1
                 },
                 KindCount {
                     kind: "missing-media".into(),
-                    total: 2,
-                    worst: Severity::Warning
+                    errors: 0,
+                    warnings: 2,
+                    infos: 0
                 },
             ]
         );

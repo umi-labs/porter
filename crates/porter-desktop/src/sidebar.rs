@@ -1,11 +1,15 @@
-//! The project window's left sidebar: the eight sections of the spec.
+//! The project window's left sidebar: the state of things, what the old site holds, and
+//! the new site, with a gap between the groups.
 
 use gpui::prelude::*;
 use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::{h_flex, v_flex};
+use porter_model::Severity;
 
 use crate::project_window::ProjectWindow;
 use crate::theme::{ROW_SIDEBAR, radius, space, text, tokens};
+use crate::ui::icons::icon;
+use crate::ui::table;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
@@ -36,14 +40,32 @@ pub enum View {
 impl Section {
     pub const ALL: [Section; 8] = [
         Section::Overview,
+        Section::Issues,
+        Section::Mapping,
         Section::Content,
         Section::Media,
         Section::Urls,
-        Section::Issues,
-        Section::Mapping,
         Section::Destination,
         Section::Runs,
     ];
+
+    fn icon(self) -> &'static str {
+        match self {
+            Section::Overview => "layout-dashboard",
+            Section::Content => "file-text",
+            Section::Media => "image",
+            Section::Urls => "link",
+            Section::Issues => "triangle-alert",
+            Section::Mapping => "arrow-left-right",
+            Section::Destination => "database",
+            Section::Runs => "history",
+        }
+    }
+
+    /// The first of a group: a gap goes above it.
+    fn starts_group(self) -> bool {
+        matches!(self, Section::Content | Section::Destination)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -72,16 +94,16 @@ impl Section {
     }
 }
 
-/// The count beside a section's name: what needs attention there. Nothing when it has none.
+/// The count beside a section's name: its worst level, and how many of that level there
+/// are. Nothing when it has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Badge {
     pub count: u64,
-    /// Some of what it counts is an error.
-    pub error: bool,
+    pub level: Severity,
 }
 
-/// Issues counts the open errors and warnings; Mapping counts the problems on its rows
-/// (None until the mapping has been read).
+/// Open errors, or open warnings when there are no errors. Mapping counts the problems on
+/// its rows (None until the mapping has been read).
 pub fn badge(
     s: Section,
     issues: Option<(u64, u64)>,
@@ -92,10 +114,17 @@ pub fn badge(
         Section::Mapping => mapping.map(|(e, w)| (e as u64, w as u64))?,
         _ => return None,
     };
-    (errors + warnings > 0).then_some(Badge {
-        count: errors + warnings,
-        error: errors > 0,
-    })
+    match (errors, warnings) {
+        (0, 0) => None,
+        (0, count) => Some(Badge {
+            count,
+            level: Severity::Warning,
+        }),
+        (count, _) => Some(Badge {
+            count,
+            level: Severity::Error,
+        }),
+    }
 }
 
 pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoElement {
@@ -105,9 +134,10 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
         .overview
         .as_ref()
         .map(|o| (o.open_errors, o.open_warnings));
-    let mapping = w.mapping.problem_counts();
+    let mapping = w.mapping_counts;
     v_flex()
-        .w_48()
+        .w(px(200.))
+        .flex_none()
         .flex_none()
         .h_full()
         .p(space::S2)
@@ -122,28 +152,21 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                 .id(("nav", i))
                 .h(ROW_SIDEBAR)
                 .flex_none()
+                .when(s.starts_group(), |d| d.mt(space::S4))
                 .items_center()
-                .gap(space::S2)
-                .px(space::S3)
+                .gap(px(10.))
+                .px(px(10.))
                 .rounded(radius::SM)
                 .text_size(text::BODY)
-                .text_color(t.text)
+                .text_color(if on { t.text } else { t.muted })
                 .cursor_pointer()
-                .when(on, |d| d.bg(t.accent_bg).font_weight(FontWeight::SEMIBOLD))
-                .when(!on, |d| d.hover(|d| d.bg(t.hover)))
+                .when(on, |d| d.bg(t.border).font_weight(FontWeight::MEDIUM))
+                .when(!on, |d| d.hover(|d| d.bg(t.hover).text_color(t.text)))
+                .child(icon(s.icon(), 15., if on { t.accent } else { t.faint }))
                 .child(div().flex_1().min_w_0().truncate().child(s.label()))
-                .children(b.map(|b| {
-                    // Not colour alone: the number is the count, and the tint says errors.
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .rounded(radius::XS)
-                        .text_size(text::MICRO)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .bg(if b.error { t.err_bg } else { t.warn_bg })
-                        .text_color(if b.error { t.err } else { t.warn })
-                        .child(b.count.to_string())
-                }))
+                .children(
+                    b.map(|b| table::level_count(b.level, b.count, cx).text_size(text::MICRO)),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.select(s, cx)))
         }))
 }
@@ -173,15 +196,15 @@ mod tests {
         assert_eq!(
             b(Section::Issues, Some((2, 3)), None),
             Some(Badge {
-                count: 5,
-                error: true
+                count: 2,
+                level: Severity::Error
             })
         );
         assert_eq!(
             b(Section::Issues, Some((0, 3)), None),
             Some(Badge {
                 count: 3,
-                error: false
+                level: Severity::Warning
             })
         );
         assert_eq!(b(Section::Issues, Some((0, 0)), None), None);
@@ -189,8 +212,8 @@ mod tests {
         assert_eq!(
             b(Section::Mapping, None, Some((4, 1))),
             Some(Badge {
-                count: 5,
-                error: true
+                count: 4,
+                level: Severity::Error
             })
         );
         assert_eq!(b(Section::Mapping, None, None), None);

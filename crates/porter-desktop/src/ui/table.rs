@@ -1,20 +1,20 @@
-//! Table and state building blocks the sections share: 28px rows with a problem bar,
-//! header rows, truncating cells with a tooltip, filter chips that carry their count,
-//! inline reasons, and the empty, loading and error states of Desktop-States.
+//! What the sections are built from: headings, 28px table and list rows, cells with a
+//! tooltip, filters that carry their count, severity marks, and the empty, loading and
+//! error states.
 //!
 //! Pure choices (which colour a level gets) live in small functions with tests; the
 //! GPUI elements only paint them.
 
 use gpui::prelude::*;
-use gpui::{
-    App, Div, ElementId, FontWeight, Hsla, SharedString, Stateful, Styled, div, px,
-    transparent_black,
-};
+use gpui::{App, Div, ElementId, FontWeight, Hsla, SharedString, Stateful, Styled, div, px};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, h_flex, v_flex};
 use porter_model::Severity;
 
 use crate::theme::{ROW_TABLE, Tokens, radius, space, text, tokens};
+use crate::ui::chip::{ChipState, Look, glyph, stage_look};
+use crate::ui::path_label::{cut_end, fitted};
+use crate::vm::words::{num, plain};
 
 /// How a column takes its width: the rest of the row, or a fixed number of pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,12 +30,12 @@ pub fn sized<T: Styled>(d: T, c: Col) -> T {
     }
 }
 
-/// The colours a row with a problem takes: (bar, background). Rows without one are bare.
-pub fn level_colors(t: &Tokens, level: Option<Severity>) -> (Hsla, Hsla) {
+/// The colour of a level's marks and counts.
+pub fn level_color(t: &Tokens, level: Option<Severity>) -> Hsla {
     match level {
-        Some(Severity::Error) => (t.err, t.err_bg),
-        Some(Severity::Warning) => (t.warn, t.warn_bg),
-        Some(Severity::Info) | None => (transparent_black(), transparent_black()),
+        Some(Severity::Error) => t.err,
+        Some(Severity::Warning) => t.warn,
+        Some(Severity::Info) | None => t.muted,
     }
 }
 
@@ -48,9 +48,8 @@ pub fn header(cols: &[(&'static str, Col)], cx: &App) -> Div {
         .items_center()
         .gap(space::S2)
         .px(space::S2)
-        .pl(space::S2 + px(3.))
         .text_size(text::MICRO)
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(t.muted)
         .border_b_1()
         .border_color(t.border)
@@ -60,16 +59,10 @@ pub fn header(cols: &[(&'static str, Col)], cx: &App) -> Div {
         )
 }
 
-/// One 28px table row. A problem gives it a 3px bar and a tinted background; the
-/// selected row takes the accent tint.
-pub fn row(
-    id: impl Into<ElementId>,
-    level: Option<Severity>,
-    selected: bool,
-    cx: &App,
-) -> Stateful<Div> {
+/// One 28px table row. A problem shows as a mark in the row, never as a tinted
+/// background: a screen of tinted rows says nothing. The selected row is grey.
+pub fn row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
     let t = tokens(cx);
-    let (bar, bg) = level_colors(&t, level);
     h_flex()
         .id(id)
         .w_full()
@@ -78,13 +71,19 @@ pub fn row(
         .items_center()
         .gap(space::S2)
         .px(space::S2)
-        .border_l(px(3.))
-        .border_color(bar)
-        .bg(if selected { t.accent_bg } else { bg })
+        .border_b_1()
+        .border_color(t.border)
+        .when(selected, |d| d.bg(t.panel))
         .text_size(text::DENSE)
         .text_color(t.text)
         .whitespace_nowrap()
         .overflow_hidden()
+}
+
+/// A row that does something when clicked.
+pub fn clickable(row: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    let hover = tokens(cx).hover;
+    row.cursor_pointer().hover(move |d| d.bg(hover))
 }
 
 /// Text that is cut at the end when it does not fit; the whole text is the tooltip.
@@ -92,67 +91,63 @@ pub fn cell(id: impl Into<ElementId>, s: impl Into<SharedString>, col: Col) -> S
     let s: SharedString = s.into();
     let tip = s.clone();
     sized(div().id(id), col)
-        .truncate()
         .when(!tip.is_empty(), move |d| {
             d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         })
-        .child(s)
+        .child(fitted(s, cut_end))
 }
 
-/// The shape-and-glyph mark of a level: round "!" for an error, square "!" for a warning,
-/// a ring "i" for info. Never colour alone.
+/// The mark of a level: a disc for an error, a square for a warning, a ring for info.
+/// Never colour alone.
 pub fn mark(level: Severity, cx: &App) -> Div {
-    let t = tokens(cx);
-    let b = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(14.))
-        .text_size(px(10.))
-        .font_weight(FontWeight::BOLD);
-    match level {
-        Severity::Error => b
-            .rounded_full()
-            .bg(t.err_solid)
-            .text_color(t.on_err)
-            .child("!"),
-        Severity::Warning => b
-            .rounded(px(2.))
-            .border_1()
-            .border_color(t.warn)
-            .text_color(t.warn)
-            .child("!"),
-        Severity::Info => b
-            .rounded_full()
-            .border_1()
-            .border_color(t.muted)
-            .text_color(t.muted)
-            .child("i"),
-    }
+    let look = match level {
+        Severity::Error => stage_look(ChipState::Errors),
+        Severity::Warning => stage_look(ChipState::Warnings),
+        Severity::Info => Look {
+            glyph: "mark-info",
+            ..stage_look(ChipState::NotRun)
+        },
+    };
+    glyph(look, 14., &tokens(cx))
 }
 
-/// The reason a row has its problem, under the row, in the row's colours. It wraps.
+/// What is wrong, in a line that wraps, behind its mark.
 pub fn reason(level: Severity, msg: impl Into<SharedString>, cx: &App) -> Div {
     let t = tokens(cx);
-    let (bar, bg) = level_colors(&t, Some(level));
     h_flex()
         .w_full()
         .items_start()
         .gap(space::S2)
-        .py(px(5.))
-        .pl(space::S2 + px(3.))
-        .pr(space::S2)
-        .border_l(px(3.))
-        .border_color(bar)
-        .bg(bg)
+        .py(px(3.))
+        .px(space::S2)
         .text_size(text::DENSE)
+        .line_height(px(16.))
         .text_color(t.text)
-        .child(mark(level, cx))
-        .child(div().flex_1().min_w_0().child(msg.into()))
+        .child(div().pt(px(1.)).child(mark(level, cx)))
+        .child(div().flex_1().min_w_0().child(plain(&msg.into())))
 }
 
-/// A filter chip that carries the count it filters to (none: a chip with no count).
+/// A count of a level: its mark and the number, never the colour alone.
+pub fn level_count(level: Severity, n: u64, cx: &App) -> Div {
+    h_flex()
+        .flex_none()
+        .gap(px(5.))
+        .items_center()
+        .text_color(level_color(&tokens(cx), Some(level)))
+        .child(mark(level, cx))
+        .child(num(n))
+}
+
+/// The three severity columns of a table; a zero is left blank.
+pub fn severity_cols() -> [(&'static str, Col); 3] {
+    [
+        ("Errors", Col::Fixed(68.)),
+        ("Warnings", Col::Fixed(68.)),
+        ("Info", Col::Fixed(56.)),
+    ]
+}
+
+/// A filter that carries the count it filters to (none: no count).
 pub fn toggle(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -162,34 +157,86 @@ pub fn toggle(
     cx: &App,
 ) -> Stateful<Div> {
     let t = tokens(cx);
-    let count_color = match level {
-        Some(Severity::Error) => t.err,
-        Some(Severity::Warning) => t.warn,
-        _ => t.muted,
-    };
     h_flex()
         .id(id)
         .flex_none()
-        .h(px(24.))
+        .h(px(26.))
         .px(px(10.))
         .gap(px(6.))
         .items_center()
-        .rounded(radius::XS)
+        .rounded(radius::SM)
         .border_1()
-        .border_color(if on { t.accent } else { t.border_strong })
-        .bg(if on { t.accent_bg } else { transparent_black() })
+        .border_color(if on { t.text } else { t.border })
+        .when(on, |d| d.bg(t.panel).font_weight(FontWeight::MEDIUM))
         .text_size(text::DENSE)
         .text_color(t.text)
         .cursor_pointer()
         .hover(|d| d.bg(t.hover))
         .whitespace_nowrap()
+        .children(level.map(|l| mark(l, cx)))
         .child(label.into())
-        .children(count.map(|c| {
+        .children(count.map(|c| div().text_color(t.muted).child(c)))
+}
+
+/// A line of a list on the left of a screen: what it is, then anything about it.
+pub fn list_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let t = tokens(cx);
+    h_flex()
+        .id(id)
+        .w_full()
+        .flex_none()
+        .h(ROW_TABLE)
+        .items_center()
+        .gap(space::S2)
+        .px(space::S2)
+        .rounded(radius::SM)
+        .text_size(text::DENSE)
+        .cursor_pointer()
+        .when(on, |d| d.bg(t.panel).font_weight(FontWeight::MEDIUM))
+        .when(!on, |d| d.hover(|d| d.bg(t.hover)))
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+}
+
+/// The heading of a part of a screen.
+pub fn heading(s: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .text_size(text::HEADING)
+        .line_height(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(s.into())
+}
+
+/// Quiet text beside or under something.
+pub fn muted(s: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .min_w_0()
+        .text_size(text::DENSE)
+        .line_height(px(16.))
+        .text_color(tokens(cx).muted)
+        .child(s.into())
+}
+
+/// A name and its value, on one line of a detail pane.
+pub fn pair(k: impl Into<SharedString>, v: impl IntoElement, cx: &App) -> Div {
+    h_flex()
+        .items_start()
+        .gap(space::S3)
+        .text_size(text::BODY)
+        .line_height(px(18.))
+        .child(
             div()
-                .text_color(count_color)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(c)
-        }))
+                .w(px(96.))
+                .flex_none()
+                .text_color(tokens(cx).muted)
+                .child(k.into()),
+        )
+        .child(div().flex_1().min_w_0().child(v))
 }
 
 /// The title of a section: its name, and what is in it.
@@ -202,7 +249,9 @@ pub fn page_head(title: &'static str, meta: impl IntoElement, cx: &App) -> Div {
         .items_baseline()
         .child(
             div()
-                .text_size(text::HEADING)
+                .flex_none()
+                .text_size(text::TITLE)
+                .line_height(px(26.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.text)
                 .child(title),
@@ -302,21 +351,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_errors_and_warnings_tint_a_row() {
-        let t = Tokens::light();
-        assert_eq!(level_colors(&t, Some(Severity::Error)), (t.err, t.err_bg));
-        assert_eq!(
-            level_colors(&t, Some(Severity::Warning)),
-            (t.warn, t.warn_bg)
-        );
-        let bare = level_colors(&t, None);
-        assert_eq!(bare, level_colors(&t, Some(Severity::Info)));
-        assert_eq!(bare.0, transparent_black());
-        // Error and warning never share a colour, in either theme.
-        let d = Tokens::dark();
-        assert_ne!(
-            level_colors(&d, Some(Severity::Error)).0,
-            level_colors(&d, Some(Severity::Warning)).0
-        );
+    fn levels_never_share_a_colour() {
+        for t in [Tokens::light(), Tokens::dark()] {
+            let of = |l| level_color(&t, l);
+            assert_ne!(of(Some(Severity::Error)), of(Some(Severity::Warning)));
+            assert_ne!(of(Some(Severity::Warning)), of(Some(Severity::Info)));
+            assert_eq!(of(Some(Severity::Info)), of(None));
+        }
     }
 }

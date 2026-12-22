@@ -10,3 +10,5 @@ pub mod nav;
 pub mod pipeline;
 pub mod runs;
 pub mod urls;
+pub mod verdict;
+pub mod words;

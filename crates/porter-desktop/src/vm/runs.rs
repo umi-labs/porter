@@ -6,7 +6,8 @@ use porter_engine::events::Event;
 use porter_engine::store::RunRow;
 use porter_model::Stage;
 
-use super::pipeline::{name, state_text};
+use super::pipeline::{counts_line, name, state_text};
+use super::words::{sentence, took, when};
 use crate::ui::chip::ChipState;
 use porter_engine::session::{StageState, run_state};
 
@@ -26,8 +27,8 @@ pub struct Runs {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryRow {
     pub started_at: String,
-    pub ended_at: String,
-    /// "clean", "errors", "clean (dry run)", "interrupted".
+    pub took: String,
+    /// "Clean", "Errors", "Errors (dry run)", "Interrupted".
     pub outcome: String,
     pub counts: String,
     /// The stage state the run ended in, for its chip.
@@ -75,23 +76,32 @@ impl Runs {
     }
 }
 
+/// Every stage's runs in one list, newest first (run ids are UUIDv7, so they sort by start).
+pub fn merged(h: &History) -> Vec<(Stage, &RunRow)> {
+    let mut all: Vec<_> = h
+        .iter()
+        .flat_map(|(s, runs)| runs.iter().map(|r| (*s, r)))
+        .collect();
+    all.sort_by(|a, b| b.1.id.cmp(&a.1.id));
+    all
+}
+
 pub fn history_row(r: &RunRow) -> HistoryRow {
     let state = run_state(r);
     HistoryRow {
         chip: ChipState::from(&state),
-        started_at: r.started_at.clone(),
-        ended_at: r.ended_at.clone().unwrap_or_else(|| "—".into()),
+        started_at: when(&r.started_at, chrono::Utc::now()),
+        took: r
+            .ended_at
+            .as_deref()
+            .and_then(|e| took(&r.started_at, e))
+            .unwrap_or_else(|| "\u{2014}".into()),
         outcome: match state {
-            StageState::DryRun => "dry run · nothing written".into(),
-            s if r.dry_run => format!("{} (dry run)", state_text(&s)),
-            s => state_text(&s).into(),
+            StageState::DryRun => "Dry run · nothing written".into(),
+            s if r.dry_run => format!("{} (dry run)", sentence(state_text(&s))),
+            s => sentence(state_text(&s)),
         },
-        counts: r.summary.as_ref().map_or_else(String::new, |s| {
-            format!(
-                "{} done · {} failed · {} errors · {} warnings",
-                s.done, s.failed, s.errors, s.warnings
-            )
-        }),
+        counts: r.summary.as_ref().map(counts_line).unwrap_or_default(),
     }
 }
 
@@ -123,8 +133,27 @@ mod tests {
             dry_run: true,
             config_fp: None,
         };
-        assert_eq!(history_row(&r).outcome, "dry run · nothing written");
+        assert_eq!(history_row(&r).outcome, "Dry run · nothing written");
         assert_eq!(history_row(&r).chip, ChipState::DryRun);
+    }
+
+    #[test]
+    fn runs_of_every_stage_merge_newest_first() {
+        let run = |id: &str| RunRow {
+            id: id.into(),
+            porter_version: "2.0.0".into(),
+            started_at: "t0".into(),
+            ended_at: None,
+            summary: None,
+            dry_run: false,
+            config_fp: None,
+        };
+        let h = vec![
+            (Stage::Analyse, vec![run("5"), run("1")]),
+            (Stage::Extract, vec![run("3")]),
+        ];
+        let ids: Vec<_> = merged(&h).iter().map(|(_, r)| r.id.as_str()).collect();
+        assert_eq!(ids, ["5", "3", "1"]);
     }
 
     #[test]
@@ -141,6 +170,6 @@ mod tests {
         // The history row is plain text with no tone: it carries no green or ✓, and the
         // outcome always says "dry run".
         let h = history_row(&r);
-        assert!(h.outcome.contains("dry run") && !h.outcome.contains('✓'));
+        assert!(h.outcome.contains("Dry run") && !h.outcome.contains('✓'));
     }
 }

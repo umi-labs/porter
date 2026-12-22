@@ -1,28 +1,46 @@
-//! Runs: the live log of the current run (newest first) and the run history per stage.
+//! Runs: every run, newest first, and the live log of the current one while there is one.
 
-use gpui::prelude::*;
-use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, px, uniform_list};
+use gpui::{Context, IntoElement, ParentElement, Styled, div, px, uniform_list};
 use gpui_component::{ActiveTheme, v_flex};
 
 use super::overview::error;
 use crate::project_window::ProjectWindow;
-use crate::theme::{ROW_TABLE, radius, space, text, tokens};
+use crate::theme::{radius, space, text, tokens};
 use crate::ui::chip::Chip;
-use crate::ui::table::{self, Col};
-use crate::vm::pipeline::name;
-use crate::vm::runs::history_row;
+use crate::ui::table::{self, Col, heading};
+use crate::vm::runs::{history_row, merged};
+use crate::vm::words::{count, stage as stage_name};
 
-fn heading(t: impl Into<gpui::SharedString>) -> impl IntoElement {
-    div()
-        .text_size(text::HEADING)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(t.into())
-}
+const COLS: [(&str, Col); 5] = [
+    ("Stage", Col::Fixed(90.)),
+    ("Started", Col::Fixed(130.)),
+    ("Took", Col::Fixed(90.)),
+    ("Outcome", Col::Fixed(190.)),
+    ("Counts", Col::Flex),
+];
+
+const LINE: gpui::Pixels = px(18.);
 
 pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoElement {
-    let t = tokens(cx);
     let n = w.runs.log().len();
-    let log = uniform_list(
+    let total = match &w.runs.history {
+        Some(Ok(h)) => count(h.iter().map(|(_, r)| r.len() as u64).sum(), "run"),
+        _ => String::new(),
+    };
+    v_flex()
+        .size_full()
+        .px(space::S6)
+        .pt(space::S4)
+        .gap(space::S3)
+        .child(table::page_head("Runs", total, cx))
+        .children((n > 0).then(|| log(n, cx)))
+        .child(history(w, cx))
+}
+
+/// The log of the run in this window, newest line first.
+fn log(n: usize, cx: &mut Context<ProjectWindow>) -> impl IntoElement {
+    let t = tokens(cx);
+    let lines = uniform_list(
         "run-log",
         n,
         cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
@@ -36,116 +54,87 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                         .and_then(|j| log.get(j))
                         .cloned()
                         .unwrap_or_default();
-                    // A line is one 28px row; a long one is cut here and is whole in the file.
-                    div()
-                        .h(ROW_TABLE)
+                    table::cell(("log", i), line, Col::Flex)
+                        .h(LINE)
                         .flex_none()
-                        .flex()
-                        .items_center()
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_size(text::DENSE)
+                        .line_height(LINE)
+                        .text_size(text::MICRO)
                         .font_family(mono.clone())
-                        .child(line)
                 })
                 .collect::<Vec<_>>()
         }),
     )
     .size_full();
     v_flex()
-        .size_full()
-        .p(space::S4)
-        .gap(space::S4)
-        .child(table::page_head("Runs", "live log and history", cx))
-        .child(heading("Live log"))
+        .flex_none()
+        .gap(space::S2)
+        .pb(space::S3)
+        .child(heading("This session"))
         .child(
             div()
-                .h_64()
+                .h(px((n as f32).min(10.) * 18. + 18.))
                 .flex_none()
-                .px(space::S2)
+                .p(space::S2)
                 .border_1()
                 .border_color(t.border)
                 .rounded(radius::MD)
-                .child(if n == 0 {
-                    table::empty(
-                        "Nothing has run in this window yet",
-                        "Run a stage from the Overview and its log appears here.",
-                        cx,
-                    )
-                    .into_any_element()
-                } else {
-                    log.into_any_element()
-                }),
+                .bg(t.surface)
+                .child(lines),
         )
-        .child(heading("History"))
-        .child(history(w, cx))
 }
 
 fn history(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElement {
     let all = match &w.runs.history {
-        None => return table::loading("Reading project.db\u{2026}", cx).into_any_element(),
+        None => return table::loading("Reading the run history\u{2026}", cx).into_any_element(),
         Some(Err(e)) => return error(e, cx).into_any_element(),
-        Some(Ok(h)) => h,
+        Some(Ok(h)) => merged(h),
     };
-    let t = tokens(cx);
-    let cols = [
-        ("Started", Col::Fixed(190.)),
-        ("Ended", Col::Fixed(190.)),
-        ("Outcome", Col::Fixed(210.)),
-        ("Counts", Col::Flex),
-    ];
+    if all.is_empty() {
+        return table::empty(
+            "Nothing has run yet",
+            "Start with Analyse on the Overview. Every run is listed here.",
+            cx,
+        )
+        .into_any_element();
+    }
     // Not linked: a run's counts (done, failed, errors, warnings) describe that run, and
     // Issues has no per-run filter, so a link would land on rows that are not its own.
-    let sections = all.iter().enumerate().map(|(si, (stage, runs))| {
-        let rows = runs.iter().enumerate().map(|(i, r)| {
-            let h = history_row(r);
-            let id = si * 1000 + i;
-            table::row(("run-row", id), None, false, cx)
-                .border_b_1()
-                .border_color(t.border)
-                .child(table::cell(
-                    ("run-start", id),
-                    h.started_at,
-                    Col::Fixed(190.),
-                ))
-                .child(table::cell(("run-end", id), h.ended_at, Col::Fixed(190.)))
-                .child(
-                    div()
-                        .w(px(210.))
-                        .flex_none()
-                        .child(Chip::new(h.chip).label(h.outcome)),
-                )
-                .child(table::cell(("run-counts", id), h.counts, Col::Flex).text_color(t.muted))
-        });
-        v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .pt(space::S2)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(format!("{} ({})", name(*stage), runs.len())),
-            )
-            .child(if runs.is_empty() {
-                div()
-                    .h(ROW_TABLE)
-                    .flex()
-                    .items_center()
-                    .text_size(text::DENSE)
-                    .text_color(t.muted)
-                    .child("never run")
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .child(table::header(&cols, cx))
-                    .children(rows)
-                    .into_any_element()
-            })
-    });
+    let rows = uniform_list(
+        "history",
+        all.len(),
+        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+            let t = tokens(cx);
+            let Some(Ok(h)) = &this.runs.history else {
+                return vec![];
+            };
+            let all = merged(h);
+            range
+                .filter_map(|i| {
+                    let (stage, r) = *all.get(i)?;
+                    let h = history_row(r);
+                    Some(
+                        table::row(("run-row", i), false, cx)
+                            .child(table::sized(div(), COLS[0].1).child(stage_name(stage)))
+                            .child(table::cell(("run-start", i), h.started_at, COLS[1].1))
+                            .child(table::cell(("run-took", i), h.took, COLS[2].1))
+                            .child(
+                                table::sized(div().flex(), COLS[3].1)
+                                    .child(Chip::new(h.chip).label(h.outcome)),
+                            )
+                            .child(
+                                table::cell(("run-counts", i), h.counts, COLS[4].1)
+                                    .text_color(t.muted),
+                            ),
+                    )
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .size_full();
     v_flex()
-        .id("history")
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
-        .children(sections)
+        .child(table::header(&COLS, cx))
+        .child(div().flex_1().min_h_0().child(rows))
         .into_any_element()
 }

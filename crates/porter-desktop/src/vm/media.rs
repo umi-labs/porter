@@ -8,6 +8,7 @@ use porter_engine::session::{ItemDetail, MediaRow, Page, Paged};
 use porter_model::{Issue, ItemId, Media as MediaItem, SourceRef};
 
 use super::content::Labels;
+use super::words::{count, num};
 
 /// Items per page.
 pub const PAGE: u64 = 200;
@@ -227,9 +228,13 @@ impl Media {
         } else if self.total == 0 {
             "No media yet: run extract and normalise.".into()
         } else if self.has_more() {
-            format!("{} of {} media items loaded", self.rows.len(), self.total)
+            format!(
+                "{} of {} loaded",
+                num(self.rows.len() as u64),
+                count(self.total, "file")
+            )
         } else {
-            format!("{} media items", self.total)
+            count(self.total, "file")
         }
     }
 }
@@ -293,7 +298,7 @@ mod tests {
         assert!(m.open().is_empty());
         assert!(m.more().is_empty(), "one page in flight at a time");
         m.land(0, page(0, 200, 450));
-        assert_eq!(m.summary(), "200 of 450 media items loaded");
+        assert_eq!(m.summary(), "200 of 450 files loaded");
         // 200 items at 5 a row is 40 rows; the last row holds 5.
         assert_eq!((m.grid_rows(5), m.grid_row(39, 5).len()), (40, 5));
         assert!(m.grid_row(40, 5).is_empty());
@@ -312,7 +317,7 @@ mod tests {
         m.land(0, page(200, 200, 450));
         assert_eq!(m.more().len(), 1);
         m.land(0, page(400, 50, 450));
-        assert_eq!(m.summary(), "450 media items");
+        assert_eq!(m.summary(), "450 files");
         assert!(m.more().is_empty() && !m.near_end(89, 5));
         // A new generation drops late replies.
         let q = m.invalidate();

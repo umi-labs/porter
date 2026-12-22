@@ -3,8 +3,9 @@
 //! filter keeps out of how many there are.
 
 use porter_engine::session::{Page, RouteFilter, RouteRow, Routes};
-use porter_model::{RouteTarget, Severity};
+use porter_model::RouteTarget;
 
+use super::words::{count, num};
 use crate::ui::chip::ChipState;
 
 /// Routes per page.
@@ -47,23 +48,14 @@ pub enum Flag {
 }
 
 impl Flag {
-    /// How bad it is: an unresolved route fails to load its link, a chain is slow.
-    pub fn level(self) -> Option<Severity> {
-        match self {
-            Flag::Unresolved => Some(Severity::Error),
-            Flag::Chain => Some(Severity::Warning),
-            Flag::NotFound => None,
-        }
-    }
-
     /// The chip a row's result column shows: a state and its word. A route with no
-    /// flag is "in route table", dashed: it is porter's model, not a live check.
+    /// flag says nothing: porter knows it, but has not checked it live.
     pub fn chip(f: Option<Flag>) -> (ChipState, &'static str) {
         match f {
             Some(Flag::Unresolved) => (ChipState::Errors, "Unresolved"),
             Some(Flag::Chain) => (ChipState::Warnings, "Redirect chain"),
             Some(Flag::NotFound) => (ChipState::Skipped, "404 in source"),
-            None => (ChipState::NotRun, "In route table"),
+            None => (ChipState::NotRun, ""),
         }
     }
 }
@@ -229,12 +221,12 @@ impl Urls {
         }
         let shown = self.rows.len() as u64;
         let mut s = if self.filter == RouteFilter::All {
-            format!("{} URLs", self.total)
+            count(self.total, "URL")
         } else {
-            format!("{} of {} URLs match", self.matching, self.total)
+            format!("{} of {}", num(self.matching), count(self.total, "URL"))
         };
         if shown < self.matching {
-            s += &format!(", {shown} loaded");
+            s += &format!(", {} loaded", num(shown));
         }
         s
     }
@@ -377,7 +369,7 @@ mod tests {
             ),
         );
         // Counts are the store's, honestly: 3 of 5, all loaded.
-        assert_eq!(u.summary(), "3 of 5 URLs match");
+        assert_eq!(u.summary(), "3 of 5 URLs");
         assert!(!u.has_more() && u.more().is_empty());
         assert!((0..3).all(|i| u.row(i).unwrap().flag == Some(Flag::Unresolved)));
         assert_eq!(u.row(2).unwrap().target, "redirect");
@@ -441,16 +433,17 @@ mod tests {
             Some(Flag::NotFound),
         ] {
             let (state, word) = Flag::chip(f);
-            assert!(!word.is_empty());
+            assert_eq!(
+                word.is_empty(),
+                f.is_none(),
+                "only what needs a look has a word"
+            );
             assert_ne!(
                 state,
                 ChipState::Clean,
                 "a route table is a model, not a written result"
             );
         }
-        assert_eq!(Flag::Unresolved.level(), Some(Severity::Error));
-        assert_eq!(Flag::Chain.level(), Some(Severity::Warning));
-        assert_eq!(Flag::NotFound.level(), None);
     }
 
     #[test]

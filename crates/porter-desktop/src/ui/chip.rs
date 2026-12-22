@@ -2,12 +2,13 @@
 //! design's table (docs/design/README.md).
 
 use gpui::{
-    App, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div, pattern_slash, px,
+    App, Div, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Window, div, pattern_slash, px,
 };
 use porter_engine::session::StageState;
 
 use crate::theme::{Tokens, radius, tokens};
+use crate::ui::icons::icon;
 
 /// Every state the design can show, from the engine's `StageState` (see
 /// `From<&StageState>`). Stale is a modifier on a previous result (`Look::stale`).
@@ -77,7 +78,7 @@ pub enum Shape {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
-    /// The mark inside the shape; empty for ring-only states.
+    /// The icon inside the shape; empty for ring-only states.
     pub glyph: &'static str,
     pub word: &'static str,
     pub tone: Tone,
@@ -108,18 +109,18 @@ pub fn stage_look(state: ChipState) -> Look {
             ..l("", "Not run", Tone::Muted, Shape::Ring)
         },
         ChipState::Running => l("", "Running", Tone::Accent, Shape::DottedRing),
-        ChipState::Clean => l("✓", "Clean", Tone::Ok, Shape::Disc),
-        ChipState::Warnings => l("!", "Warnings", Tone::Warn, Shape::Square),
-        ChipState::Errors => l("!", "Errors", Tone::Err, Shape::Disc),
-        ChipState::Failed => l("✕", "Failed", Tone::ErrSolid, Shape::Disc),
-        ChipState::Interrupted => l("‖", "Interrupted", Tone::Int, Shape::Ring),
-        ChipState::Stale => l("↻", "Stale", Tone::Stale, Shape::Bare),
+        ChipState::Clean => l("mark-check", "Clean", Tone::Ok, Shape::Disc),
+        ChipState::Warnings => l("mark-bang", "Warnings", Tone::Warn, Shape::Square),
+        ChipState::Errors => l("mark-bang", "Errors", Tone::Err, Shape::Disc),
+        ChipState::Failed => l("mark-x", "Failed", Tone::ErrSolid, Shape::Disc),
+        ChipState::Interrupted => l("mark-pause", "Interrupted", Tone::Int, Shape::Ring),
+        ChipState::Stale => l("refresh-cw", "Stale", Tone::Stale, Shape::Bare),
         ChipState::DryRun => Look {
             hatched: true,
             dashed: true,
             ..l("", "Dry run", Tone::Dry, Shape::DashedRing)
         },
-        ChipState::Skipped => l("–", "Skipped", Tone::Faint, Shape::Ring),
+        ChipState::Skipped => l("mark-minus", "Skipped", Tone::Faint, Shape::Ring),
     }
 }
 
@@ -148,21 +149,27 @@ fn colors(t: &Tokens, tone: Tone) -> Colors {
 }
 
 /// The glyph: `size` px, ring or filled, with its mark. `ink` is the mark on a filled disc.
-pub fn glyph(look: Look, size: f32, t: &Tokens) -> impl IntoElement {
+pub fn glyph(look: Look, size: f32, t: &Tokens) -> Div {
+    // White on red is for the solid chip; on its own the disc is red.
+    let tone = match look.tone {
+        Tone::ErrSolid => Tone::Err,
+        tone => tone,
+    };
+    mark(Look { tone, ..look }, size, t)
+}
+
+fn mark(look: Look, size: f32, t: &Tokens) -> Div {
     let c = colors(t, look.tone);
     let el = div()
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .size(px(size))
-        .text_size(px(size * 0.75))
-        .line_height(px(size))
-        .font_weight(FontWeight::EXTRA_BOLD);
+        .size(px(size));
     // Disc fills with the tone colour and the mark takes the "on" colour.
     let (fill, ink) = match look.tone {
         Tone::Ok => (t.ok, t.on_ok),
-        Tone::Err => (t.err, t.on_err),
+        Tone::Err => (t.err_solid, t.on_err),
         Tone::ErrSolid => (gpui::white(), t.err_solid),
         _ => (gpui::transparent_black(), c.fg),
     };
@@ -170,7 +177,10 @@ pub fn glyph(look: Look, size: f32, t: &Tokens) -> impl IntoElement {
         Tone::Muted => t.faint,
         _ => c.fg,
     };
-    let el = el.text_color(ink).child(look.glyph);
+    let el = el.children((!look.glyph.is_empty()).then(|| {
+        let of = if look.shape == Shape::Bare { 0.9 } else { 0.6 };
+        icon(look.glyph, size * of, ink)
+    }));
     match look.shape {
         Shape::Disc => el.rounded_full().bg(fill),
         Shape::Ring => el.rounded_full().border(px(1.5)).border_color(ring_color),
@@ -189,8 +199,6 @@ pub fn glyph(look: Look, size: f32, t: &Tokens) -> impl IntoElement {
 pub struct Chip {
     look: Look,
     label: Option<SharedString>,
-    /// 12px type and a 22px chip, for headers; the default is the 11px/20px dense chip.
-    large: bool,
 }
 
 impl Chip {
@@ -199,20 +207,11 @@ impl Chip {
     }
 
     pub fn from_look(look: Look) -> Self {
-        Self {
-            look,
-            label: None,
-            large: false,
-        }
+        Self { look, label: None }
     }
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
-        self
-    }
-
-    pub fn large(mut self) -> Self {
-        self.large = true;
         self
     }
 }
@@ -222,11 +221,6 @@ impl RenderOnce for Chip {
         let t = tokens(cx);
         let look = self.look;
         let c = colors(&t, look.tone);
-        let (h, text, g) = if self.large {
-            (22., 12., 13.)
-        } else {
-            (20., 11., 12.)
-        };
         let word = self.label.unwrap_or_else(|| look.word.into());
         let mut chip = div()
             .relative()
@@ -234,13 +228,13 @@ impl RenderOnce for Chip {
             .flex()
             .items_center()
             .gap(px(6.))
-            .h(px(h))
+            .h(px(20.))
             .pl(px(5.))
             .pr(px(7.))
             .rounded(radius::XS)
             .overflow_hidden()
             .bg(c.bg)
-            .text_size(px(text))
+            .text_size(px(11.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(c.fg)
             .whitespace_nowrap();
@@ -262,7 +256,7 @@ impl RenderOnce for Chip {
                     .bg(pattern_slash(t.dry_hatch, 1.5, 4.5)),
             );
         }
-        chip.child(glyph(look, g, &t)).child(word)
+        chip.child(mark(look, 12., &t)).child(word)
     }
 }
 
@@ -331,8 +325,8 @@ mod tests {
     fn warnings_are_square_and_errors_are_round() {
         assert_eq!(stage_look(ChipState::Warnings).shape, Shape::Square);
         assert_eq!(stage_look(ChipState::Errors).shape, Shape::Disc);
-        assert_eq!(stage_look(ChipState::Failed).glyph, "✕");
-        assert_eq!(stage_look(ChipState::Interrupted).glyph, "‖");
+        assert_eq!(stage_look(ChipState::Failed).glyph, "mark-x");
+        assert_eq!(stage_look(ChipState::Interrupted).glyph, "mark-pause");
     }
 
     #[test]
@@ -343,7 +337,7 @@ mod tests {
                 "{s:?}: the overview dims, not the chip"
             );
         }
-        assert_eq!(stage_look(ChipState::Stale).glyph, "↻");
+        assert_eq!(stage_look(ChipState::Stale).glyph, "refresh-cw");
     }
 
     #[test]

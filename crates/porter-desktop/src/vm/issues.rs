@@ -7,6 +7,23 @@ use std::collections::BTreeSet;
 use porter_model::{Issue, IssueKind, ItemKind, Resolution, Severity, Stage};
 use uuid::Uuid;
 
+use super::words::{count, num, sentence};
+
+const KINDS: [IssueKind; 12] = [
+    IssueKind::UnresolvedLink,
+    IssueKind::MissingMedia,
+    IssueKind::UnmappedField,
+    IssueKind::UnsupportedBlock,
+    IssueKind::UnresolvedRelation,
+    IssueKind::ParentMissing,
+    IssueKind::RedirectChain,
+    IssueKind::RedirectLoop,
+    IssueKind::WriteFailed,
+    IssueKind::AccessGap,
+    IssueKind::ConverterMissing,
+    IssueKind::SchemaMismatch,
+];
+
 /// Which resolutions the table shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
@@ -77,6 +94,11 @@ pub fn kind_name(k: IssueKind) -> String {
         .unwrap_or_default()
 }
 
+/// The kind in plain words: "Missing media".
+pub fn kind_label(k: IssueKind) -> String {
+    sentence(&kind_name(k))
+}
+
 /// The view a jump lands in; items of other kinds have no view.
 pub fn jump_target(k: ItemKind) -> Result<Jump, String> {
     match k {
@@ -114,7 +136,13 @@ impl Issues {
         }
         self.loading = false;
         match result {
-            Ok(v) => {
+            Ok(mut v) => {
+                // Errors first, then warnings; the store's order within each.
+                v.sort_by_key(|i| match i.severity {
+                    Severity::Error => 0,
+                    Severity::Warning => 1,
+                    Severity::Info => 2,
+                });
                 self.all = v;
                 let ids: BTreeSet<Uuid> = self.all.iter().map(|i| i.id).collect();
                 self.selected.retain(|id| ids.contains(id));
@@ -135,7 +163,7 @@ impl Issues {
         self.asked && !self.loading
     }
 
-    /// The issues the filters keep, in store order.
+    /// The issues the filters keep, errors first.
     pub fn visible(&self) -> Vec<&Issue> {
         let text = self.text.trim().to_lowercase();
         self.all
@@ -147,7 +175,8 @@ impl Issues {
                     && self.status.keeps(&i.resolution)
                     && (text.is_empty()
                         || i.message.to_lowercase().contains(&text)
-                        || kind_name(i.kind).contains(&text))
+                        || kind_name(i.kind).contains(&text)
+                        || kind_label(i.kind).to_lowercase().contains(&text))
             })
             .collect()
     }
@@ -184,6 +213,24 @@ impl Issues {
                     && status.keeps(&i.resolution)
             })
             .count()
+    }
+
+    /// The kinds, those with the most open errors first, then by how many are open. The same
+    /// order whatever is filtered, so the list does not jump about.
+    pub fn kinds(&self) -> Vec<IssueKind> {
+        let mut by_kind = KINDS.map(|k| (k, 0usize, 0usize));
+        for i in self
+            .all
+            .iter()
+            .filter(|i| Status::Open.keeps(&i.resolution))
+        {
+            if let Some(k) = by_kind.iter_mut().find(|k| k.0 == i.kind) {
+                k.1 += (i.severity == Severity::Error) as usize;
+                k.2 += 1;
+            }
+        }
+        by_kind.sort_by_key(|k| std::cmp::Reverse((k.1, k.2)));
+        by_kind.map(|k| k.0).to_vec()
     }
 
     /// The number on a kind chip: the rows the table shows once it is clicked.
@@ -304,17 +351,27 @@ impl Issues {
         format!("bulk update failed: {error} — nothing confirmed")
     }
 
-    /// "12 of 340 issues match, 3 selected".
+    /// "12 of 340 issues".
     pub fn summary(&self) -> String {
         if !self.loaded() {
             return "Loading…".into();
         }
-        format!(
-            "{} of {} issues match, {} selected",
-            self.visible().len(),
-            self.all.len(),
-            self.selected.len()
-        )
+        let (n, all) = (self.visible().len() as u64, self.all.len() as u64);
+        if n == all {
+            count(all, "issue")
+        } else {
+            format!("{} of {}", num(n), count(all, "issue"))
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+    }
+
+    /// Every row the filters keep is selected.
+    pub fn all_selected(&self) -> bool {
+        let mut v = self.visible().into_iter().peekable();
+        v.peek().is_some() && v.all(|i| self.selected.contains(&i.id))
     }
 }
 
@@ -440,7 +497,10 @@ mod tests {
     fn filters_narrow_and_count() {
         let mut s = three();
         assert_eq!(s.visible().len(), 2);
-        assert_eq!(s.summary(), "2 of 3 issues match, 0 selected");
+        assert_eq!(s.summary(), "2 of 3 issues");
+        assert!(!s.all_selected());
+        s.toggle_all();
+        assert!(s.all_selected());
         s.status = Status::All;
         s.kind = Some(IssueKind::MissingMedia);
         assert_eq!(s.visible().len(), 2);

@@ -2,20 +2,25 @@
 //! selected document's detail. Links that point nowhere are red and say so.
 
 use gpui::{
-    Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, uniform_list,
 };
 use gpui_component::{ActiveTheme, h_flex, v_flex};
+use porter_model::{Resolution, Severity};
 
-use super::overview::{error, tone_color};
+use super::overview::error;
 use crate::project_window::ProjectWindow;
-use crate::theme::{ROW_TABLE, text, tokens};
+use crate::theme::{ROW_TABLE, radius, space, tabular, text, tokens};
+use crate::ui::icons::icon;
 use crate::ui::path_label::PathLabel;
-use crate::ui::table::{self, Col};
+use crate::ui::table::{self, Col, heading, muted, pair};
 use crate::vm::content::{Detail, Line, Mark, NodeKey, Row, RowKind, status_text, status_tone};
+use crate::vm::issues::kind_label;
+use crate::vm::pipeline::Tone;
+use crate::vm::words::{count, num, sentence};
 
 pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoElement {
-    let theme = cx.theme();
+    let t = tokens(cx);
     let rows = w.content.rows();
     let n = rows.len();
     // Nothing to list yet: the whole pane says why, not a lone row.
@@ -40,6 +45,18 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
         ] => Some(table::empty("No documents yet", *why, cx).into_any_element()),
         _ => None,
     };
+    let docs: u64 = rows
+        .iter()
+        .map(|r| match r.kind {
+            RowKind::Type { count, .. } => count,
+            _ => 0,
+        })
+        .sum();
+    let total = if docs > 0 {
+        count(docs, "document")
+    } else {
+        String::new()
+    };
     let tree = uniform_list(
         "content-tree",
         n,
@@ -54,16 +71,24 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
     h_flex()
         .size_full()
         .child(
-            div()
-                .w_96()
+            v_flex()
+                .w(px(400.))
+                .flex_none()
                 .h_full()
-                .p_2()
+                .pt(space::S4)
+                .px(space::S4)
+                .gap(space::S3)
                 .border_r_1()
-                .border_color(theme.border)
-                .child(match whole {
+                .border_color(t.border)
+                .child(
+                    div()
+                        .px(space::S2)
+                        .child(table::page_head("Content", total, cx)),
+                )
+                .child(div().flex_1().min_h_0().child(match whole {
                     Some(w) => w,
                     None => tree.into_any_element(),
-                }),
+                })),
         )
         .child(
             v_flex()
@@ -72,8 +97,7 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
                 .min_w_0()
                 .h_full()
                 .overflow_y_scroll()
-                .p_4()
-                .gap_4()
+                .p(space::S6)
                 .child(detail(w, cx)),
         )
 }
@@ -87,13 +111,25 @@ fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyEle
         .flex_none()
         .items_center()
         .gap_1()
-        .pl(px(4.0 + row.depth as f32 * 16.0))
-        .pr(px(4.))
+        .pl(px(8.0 + row.depth as f32 * 16.0))
+        .pr(px(8.))
+        .rounded(radius::SM)
+        .hover(|d| d.bg(t.hover))
         .text_size(text::DENSE)
         .text_color(t.text)
         .whitespace_nowrap()
         .overflow_hidden();
-    let arrow = |open: bool| if open { "\u{25be}" } else { "\u{25b8}" };
+    let arrow = |open: bool| {
+        icon(
+            if open {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            },
+            13.,
+            t.muted,
+        )
+    };
     match row.kind {
         RowKind::Type {
             name,
@@ -101,8 +137,16 @@ fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyEle
             expanded,
         } => {
             let key = NodeKey::Type(name.clone());
-            base.font_weight(FontWeight::SEMIBOLD)
-                .child(format!("{} {name} ({count})", arrow(expanded)))
+            base.cursor_pointer()
+                .child(arrow(expanded))
+                .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                .child(div().flex_1())
+                .child(
+                    tabular(div())
+                        .flex_none()
+                        .text_color(t.muted)
+                        .child(num(count)),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.content_toggle(key.clone(), cx)))
                 .into_any_element()
         }
@@ -113,16 +157,11 @@ fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyEle
         } => {
             let id = node.id;
             let key = NodeKey::Doc(id);
-            let toggle =
-                div()
-                    .id(("content-toggle", i))
-                    .w_4()
-                    .flex_none()
-                    .child(if node.has_children {
-                        arrow(expanded)
-                    } else {
-                        ""
-                    });
+            let toggle = div()
+                .id(("content-toggle", i))
+                .w_4()
+                .flex_none()
+                .when(node.has_children, |d| d.child(arrow(expanded)));
             let toggle = if node.has_children {
                 toggle.on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -131,21 +170,24 @@ fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyEle
             } else {
                 toggle
             };
-            // A glyph and a colour: a dot alone would be colour alone.
-            let dot = node.worst_status.as_ref().map(|s| {
-                div()
-                    .flex_none()
-                    .text_color(tone_color(status_tone(s), cx.theme()))
-                    .child("\u{25cf}")
-            });
+            // Only what needs a look is marked: most documents are fine.
+            let mark = node
+                .worst_status
+                .as_ref()
+                .and_then(|s| match status_tone(s) {
+                    Tone::Danger => Some(table::mark(Severity::Error, cx)),
+                    Tone::Warning => Some(table::mark(Severity::Warning, cx)),
+                    Tone::Success => None,
+                });
             let title = if node.title.is_empty() {
                 node.path.clone()
             } else {
                 node.title.clone()
             };
-            base.when(selected, |b| b.bg(t.accent_bg))
+            base.cursor_pointer()
+                .when(selected, |b| b.bg(t.panel))
                 .child(toggle)
-                .children(dot)
+                .children(mark)
                 .child(table::cell(("content-title", i), title, Col::Flex))
                 .child(
                     div()
@@ -163,7 +205,11 @@ fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyEle
         } => base
             .text_color(t.accent)
             .cursor_pointer()
-            .child(format!("Load more ({shown} of {total} shown)"))
+            .child(format!(
+                "Load more ({} of {} shown)",
+                num(shown),
+                num(total)
+            ))
             .on_click(cx.listener(move |this, _, _, cx| this.content_more(parent.clone(), cx)))
             .into_any_element(),
         RowKind::Loading => base
@@ -175,21 +221,8 @@ fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyEle
     }
 }
 
-fn heading(t: &'static str) -> impl IntoElement {
-    div()
-        .text_size(text::HEADING)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(t)
-}
-
 fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElement {
-    let theme = cx.theme();
-    let muted = |t: &str| {
-        div()
-            .text_sm()
-            .text_color(theme.muted_foreground)
-            .child(t.to_string())
-    };
+    let t = tokens(cx);
     let d: &Detail = match w.content.detail() {
         None if w.content.selected().is_none() => {
             return table::empty(
@@ -204,34 +237,12 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
         Some(Ok(d)) => d,
     };
     let labels = w.content.labels();
-    let kv = |k: &str, v: String| {
-        h_flex()
-            .gap_2()
-            .text_sm()
-            .child(
-                div()
-                    .w_32()
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(k.to_string()),
-            )
-            .child(div().min_w_0().child(v))
+    let kv = |k: &'static str, v: String| pair(k, v, cx);
+    // A path or URL: cut in the middle, whole on hover.
+    let path_kv = |id: &'static str, k: &'static str, v: String| {
+        pair(k, div().pt(px(1.)).child(PathLabel::new(id, v)), cx)
     };
-    // A path or URL: cut in the middle with its last two segments kept, whole on hover.
-    let path_kv = |id: &'static str, k: &str, v: String| {
-        h_flex()
-            .gap_2()
-            .text_sm()
-            .child(
-                div()
-                    .w_32()
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(k.to_string()),
-            )
-            .child(div().flex_1().min_w_0().child(PathLabel::new(id, v)))
-    };
-    let mut out = v_flex().gap_4();
+    let mut out = v_flex().gap(space::S6);
     let src = &d.item.source;
     let mut head = v_flex().gap_1().child(
         div()
@@ -243,20 +254,20 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
                     .row
                     .title
                     .clone()
-                    .unwrap_or_else(|| "(untitled)".into()),
+                    .unwrap_or_else(|| "Untitled".into()),
             ),
     );
     head = head.child(path_kv(
         "content-old-url",
         "Old URL",
-        src.url.clone().unwrap_or_else(|| "(none)".into()),
+        src.url.clone().unwrap_or_else(|| "None".into()),
     ));
     match &d.doc {
         Ok(doc) => {
             head = head
                 .child(path_kv("content-new-path", "New path", doc.path.clone()))
                 .child(kv("Type", doc.doc_type.clone()))
-                .child(kv("Status", format!("{:?}", doc.status).to_lowercase()));
+                .child(kv("Status", format!("{:?}", doc.status)));
             if let Some(p) = doc.parent {
                 let v = match labels.get(&p) {
                     Some(Some(t)) => format!("→ {t}"),
@@ -266,15 +277,14 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
                 head = head.child(kv("Parent", v));
             }
         }
-        Err(e) => head = head.child(div().text_sm().text_color(theme.danger).child(e.clone())),
+        Err(e) => head = head.child(div().text_color(t.err).child(e.clone())),
     }
     head = head.child(kv("Source", format!("{} {}", src.connector, src.source_id)));
     out = out.child(head);
     if let Some(e) = &w.content.labels_error {
         out = out.child(
             div()
-                .text_sm()
-                .text_color(theme.danger)
+                .text_color(t.err)
                 .child(format!("Could not look up link targets: {e}")),
         );
     }
@@ -283,18 +293,18 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
     out = out
         .child(heading("Statuses"))
         .child(if statuses.is_empty() {
-            muted("No stage has given it a status yet.").into_any_element()
+            muted("No stage has given it a status yet.", cx).into_any_element()
         } else {
             v_flex()
                 .gap_1()
                 .children(statuses.into_iter().map(|(stage, st)| {
                     h_flex()
                         .gap_2()
-                        .text_sm()
-                        .child(div().w_32().child(stage))
+                        .text_size(text::DENSE)
+                        .child(div().w(px(96.)).text_color(t.muted).child(sentence(&stage)))
                         .child(
                             div()
-                                .text_color(tone_color(status_tone(st), theme))
+                                .text_color(tone_color(status_tone(st), cx))
                                 .child(status_text(st)),
                         )
                 }))
@@ -303,21 +313,21 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
 
     let fields = d.fields(labels);
     out = out.child(heading("Fields")).child(if fields.is_empty() {
-        muted("No fields.").into_any_element()
+        muted("No fields.", cx).into_any_element()
     } else {
         v_flex()
             .children(fields.into_iter().map(|f| {
                 h_flex()
                     .gap_2()
                     .py_1()
-                    .text_sm()
+                    .text_size(text::DENSE)
                     .border_b_1()
-                    .border_color(theme.border)
+                    .border_color(t.border)
                     .child(div().w_48().flex_none().child(f.name))
                     .child(
                         div()
                             .min_w_0()
-                            .when(f.unresolved, |d| d.text_color(theme.danger))
+                            .when(f.unresolved, |d| d.text_color(t.err))
                             .child(f.value),
                     )
             }))
@@ -325,17 +335,15 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
     });
 
     for (label, lines) in d.rich_texts(labels) {
-        out = out
-            .child(div().text_lg().child(format!("Rich text: {label}")))
-            .child(
-                v_flex()
-                    .gap_1()
-                    .p_2()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded_md()
-                    .children(lines.into_iter().map(|l| rt_line(l, cx))),
-            );
+        out = out.child(heading(format!("Rich text: {label}"))).child(
+            v_flex()
+                .gap_1()
+                .p_2()
+                .border_1()
+                .border_color(t.border)
+                .rounded(radius::MD)
+                .children(lines.into_iter().map(|l| rt_line(l, cx))),
+        );
     }
 
     let outline = d.outline();
@@ -344,8 +352,8 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
             .child(heading("Layout"))
             .child(v_flex().children(outline.into_iter().map(|(depth, label)| {
                 div()
-                    .text_sm()
-                    .font_family("monospace")
+                    .text_size(text::DENSE)
+                    .font_family(cx.theme().mono_font_family.clone())
                     .pl(px(depth as f32 * 16.0))
                     .child(label)
             })));
@@ -358,19 +366,22 @@ fn detail(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
 }
 
 fn rt_line(l: Line, cx: &Context<ProjectWindow>) -> impl IntoElement {
-    let theme = cx.theme();
+    let t = tokens(cx);
+    let mono = cx.theme().mono_font_family.clone();
     let row = h_flex()
         .flex_wrap()
         .gap_x_1()
-        .text_sm()
-        .child(div().font_family("monospace").child(l.prefix));
-    let row = if l.heading { row.text_base() } else { row };
+        .text_size(text::DENSE)
+        .child(div().text_color(t.faint).font_family(mono).child(l.prefix));
+    let row = row.when(l.heading, |r| {
+        r.text_size(text::BODY).font_weight(FontWeight::SEMIBOLD)
+    });
     row.children(l.spans.into_iter().map(|s| {
         let color = match s.mark {
             Mark::Plain => None,
-            Mark::Resolved | Mark::External => Some(theme.info),
-            Mark::Pending => Some(theme.muted_foreground),
-            Mark::Unresolved => Some(theme.danger),
+            Mark::Resolved | Mark::External => Some(t.accent),
+            Mark::Pending => Some(t.muted),
+            Mark::Unresolved => Some(t.err),
         };
         let text = match &s.note {
             Some(n) => format!("{} [{n}]", s.text),
@@ -389,40 +400,31 @@ pub fn issues_list(
     issues: &[porter_model::Issue],
     cx: &Context<ProjectWindow>,
 ) -> gpui::AnyElement {
-    let t = tokens(cx);
     if issues.is_empty() {
-        return div()
-            .text_sm()
-            .text_color(t.muted)
-            .child("No issues.")
-            .into_any_element();
+        return muted("No issues.", cx).into_any_element();
     }
     v_flex()
-        .gap_1()
         .children(issues.iter().map(|i| {
-            let kind = serde_json::to_value(i.kind)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))
-                .unwrap_or_default();
-            h_flex()
-                .gap_2()
-                .items_start()
-                .text_sm()
-                .child(table::mark(i.severity, cx))
-                .child(
-                    div()
-                        .w_32()
-                        .flex_none()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(kind),
-                )
-                .child(div().flex_1().min_w_0().child(i.message.clone()))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(t.muted)
-                        .child(format!("{:?}", i.resolution).to_lowercase()),
-                )
+            let closed = match i.resolution {
+                Resolution::Open => "",
+                _ => " (resolved)",
+            };
+            table::reason(
+                i.severity,
+                format!("{}{closed}: {}", kind_label(i.kind), i.message),
+                cx,
+            )
+            .px_0()
         }))
         .into_any_element()
+}
+
+fn tone_color(tone: Tone, cx: &Context<ProjectWindow>) -> Hsla {
+    let t = tokens(cx);
+    match tone {
+        // Not green: that is for what has been written and verified.
+        Tone::Success => t.text,
+        Tone::Warning => t.warn,
+        Tone::Danger => t.err,
+    }
 }

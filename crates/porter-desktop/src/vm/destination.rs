@@ -19,8 +19,6 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 4] = [Mode::Check, Mode::Generate, Mode::Prompt, Mode::Spec];
-
     pub fn label(self) -> &'static str {
         match self {
             Mode::Check => "Check schema",

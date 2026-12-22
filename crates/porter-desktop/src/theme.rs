@@ -47,66 +47,66 @@ impl Tokens {
     pub fn light() -> Self {
         Self {
             bg: c(0xFFFFFF),
-            surface: c(0xF7F7F8),
-            panel: c(0xEFEFF2),
-            hover: c(0xE9E9EE),
-            border: c(0xE3E3E8),
-            border_strong: c(0xCFCFD6),
-            text: c(0x18181B),
-            muted: c(0x565662),
-            faint: c(0x6E6E7A),
-            accent: c(0x3E4FD6),
-            accent_bg: c(0xECEEFC),
-            on_accent: c(0xFFFFFF),
-            ok: c(0x17803D),
-            ok_bg: c(0xE6F5EB),
+            surface: c(0xFAFAFA),
+            panel: c(0xF2F2F2),
+            hover: c(0xF0F0F0),
+            border: c(0xE5E5E5),
+            border_strong: c(0xCACACA),
+            text: c(0x0A0A0A),
+            muted: c(0x585858),
+            faint: c(0x6C6C6C),
+            accent: c(0xBE4C00),
+            accent_bg: c(0xFFF4EC),
+            on_accent: c(0xFFFBF5),
+            ok: c(0x0D7435),
+            ok_bg: c(0xE3F8E9),
             on_ok: c(0xFFFFFF),
-            warn: c(0x9A5800),
-            warn_bg: c(0xFFF3DC),
-            err: c(0xC42B2B),
-            err_bg: c(0xFDECEC),
-            err_solid: c(0xC42B2B),
+            warn: c(0x886100),
+            warn_bg: c(0xFFF9DB),
+            err: c(0xD00021),
+            err_bg: c(0xFFEDEC),
+            err_solid: c(0xD00021),
             on_err: c(0xFFFFFF),
-            int: c(0x7339BD),
-            int_bg: c(0xF2EBFC),
-            dry: c(0x3B4A6B),
-            dry_bg: c(0xEEF1F7),
-            dry_hatch: c(0xE2E7F0),
-            dry_border: c(0x8391B0),
-            stale_bg: c(0xF1F1F4),
+            int: c(0x703DC6),
+            int_bg: c(0xF1EAFF),
+            dry: c(0x404D69),
+            dry_bg: c(0xEEF2F9),
+            dry_hatch: c(0xDFE5EF),
+            dry_border: c(0x8392B2),
+            stale_bg: c(0xF5F5F5),
         }
     }
 
     pub fn dark() -> Self {
         Self {
-            bg: c(0x111113),
-            surface: c(0x17171A),
-            panel: c(0x1E1E22),
-            hover: c(0x26262B),
-            border: c(0x2A2A30),
-            border_strong: c(0x3A3A42),
-            text: c(0xEDEDF0),
-            muted: c(0xA3A3AE),
-            faint: c(0x8C8C98),
-            accent: c(0x8C98FF),
-            accent_bg: c(0x1E2142),
-            on_accent: c(0x0E1030),
-            ok: c(0x4ADE80),
-            ok_bg: c(0x0F2A19),
-            on_ok: c(0x0B1F12),
-            warn: c(0xF5B83D),
-            warn_bg: c(0x2B210C),
-            err: c(0xFF7A7A),
-            err_bg: c(0x301515),
-            err_solid: c(0xB42A2A),
-            on_err: c(0x2A0F0F),
-            int: c(0xC3A3FF),
-            int_bg: c(0x231B33),
-            dry: c(0xAEBBDA),
-            dry_bg: c(0x1A1F2B),
-            dry_hatch: c(0x222939),
-            dry_border: c(0x56648A),
-            stale_bg: c(0x1C1C20),
+            bg: c(0x0A0A0A),
+            surface: c(0x121212),
+            panel: c(0x1C1C1C),
+            hover: c(0x222222),
+            border: c(0x2A2A2A),
+            border_strong: c(0x424242),
+            text: c(0xFAFAFA),
+            muted: c(0xA4A4A4),
+            faint: c(0x8F8F8F),
+            accent: c(0xF28E42),
+            accent_bg: c(0x371C0C),
+            on_accent: c(0x241005),
+            ok: c(0x46DA89),
+            ok_bg: c(0x0C2B19),
+            on_ok: c(0x001C0B),
+            warn: c(0xF7C747),
+            warn_bg: c(0x2A2009),
+            err: c(0xFF6467),
+            err_bg: c(0x331415),
+            err_solid: c(0xC9222B),
+            on_err: c(0xFFFFFF),
+            int: c(0xB49CF7),
+            int_bg: c(0x211A34),
+            dry: c(0xA6B5CE),
+            dry_bg: c(0x131922),
+            dry_hatch: c(0x1C222B),
+            dry_border: c(0x536480),
+            stale_bg: c(0x171717),
         }
     }
 }
@@ -125,6 +125,7 @@ pub mod space {
     pub const S2: Pixels = px(8.);
     pub const S3: Pixels = px(12.);
     pub const S4: Pixels = px(16.);
+    pub const S6: Pixels = px(24.);
     pub const S8: Pixels = px(32.);
 }
 
@@ -163,6 +164,18 @@ pub fn is_dark(appearance: WindowAppearance) -> bool {
     )
 }
 
+/// Inter, as in the hub; bundled so every machine draws the same.
+pub fn load_fonts(cx: &App) {
+    let fonts: [&'static [u8]; 3] = [
+        include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+        include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+        include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    ];
+    if let Err(e) = cx.text_system().add_fonts(fonts.map(Into::into).to_vec()) {
+        eprintln!("porter-desktop: could not load Inter: {e:#}");
+    }
+}
+
 /// Follows the system appearance: picks light or dark tokens, then sets gpui-component's
 /// theme colours from them. Call at start-up (`window: None`) and from each window's
 /// appearance observer.
@@ -172,6 +185,9 @@ pub fn sync(window: Option<&mut Window>, cx: &mut App) {
         .map(|w| w.appearance())
         .unwrap_or_else(|| cx.window_appearance());
     let dark = is_dark(appearance);
+    // Screenshots of both themes without changing the system setting.
+    #[cfg(debug_assertions)]
+    let dark = std::env::var("PORTER_THEME").map_or(dark, |v| v == "dark");
     let t = if dark {
         Tokens::dark()
     } else {
@@ -196,6 +212,7 @@ pub fn sync(window: Option<&mut Window>, cx: &mut App) {
 
 /// Sets every colour gpui-component's buttons, inputs, lists, tables, tabs and menus read.
 fn apply_to_components(t: &Tokens, th: &mut Theme) {
+    th.font_family = "Inter".into();
     th.font_size = text::BODY;
     th.radius = radius::SM;
     th.radius_lg = radius::MD;
@@ -205,7 +222,8 @@ fn apply_to_components(t: &Tokens, th: &mut Theme) {
     th.input = t.border_strong;
     th.caret = t.accent;
     th.ring = t.accent;
-    th.selection = t.accent_bg;
+    // Selected things are neutral: orange is kept for the action to take.
+    th.selection = t.accent.opacity(0.25);
     th.link = t.accent;
     th.link_hover = t.accent;
     th.link_active = t.accent;
@@ -243,14 +261,14 @@ fn apply_to_components(t: &Tokens, th: &mut Theme) {
     th.list_even = t.bg;
     th.list_head = t.surface;
     th.list_hover = t.hover;
-    th.list_active = t.accent_bg;
+    th.list_active = t.panel;
     th.list_active_border = t.accent;
     th.table = t.bg;
     th.table_even = t.bg;
     th.table_head = t.surface;
     th.table_head_foreground = t.muted;
     th.table_hover = t.hover;
-    th.table_active = t.accent_bg;
+    th.table_active = t.panel;
     th.table_active_border = t.accent;
     th.table_row_border = t.border;
     th.sidebar = t.surface;
@@ -283,6 +301,17 @@ fn apply_to_components(t: &Tokens, th: &mut Theme) {
     th.slider_thumb = t.bg;
     th.drag_border = t.accent;
     th.drop_target = t.accent_bg;
+}
+
+/// Digits of one width, so columns of counts line up.
+pub fn tabular<E: gpui::Styled>(mut el: E) -> E {
+    el.text_style()
+        .get_or_insert_with(Default::default)
+        .font_features = Some(gpui::FontFeatures(std::sync::Arc::new(vec![(
+        "tnum".into(),
+        1,
+    )])));
+    el
 }
 
 #[cfg(test)]
