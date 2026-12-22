@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import {
   auditLog,
   connect,
+  issueResolution,
   mediaObject,
   organization,
   project,
@@ -748,5 +749,69 @@ describe("set up on the hub", () => {
       delete process.env.FOUNDRY_WEBHOOK_TOKEN;
       await conn.db.update(project).set({ foundryRef: null }).where(eq(project.id, pid));
     }
+  });
+});
+
+describe("issue resolutions made on the hub", () => {
+  test("applied into project.db before the stages, then marked applied with the result", async () => {
+    const first = await runOn(v1, ["analyse"]);
+    const { DatabaseSync } = await import("node:sqlite");
+    const issuesIn = (dir: string) => {
+      const d = new DatabaseSync(join(dir, "project.db"), { readOnly: true });
+      try {
+        return d.prepare("SELECT id, resolution, resolution_json FROM issues").all() as {
+          id: string;
+          resolution: string;
+          resolution_json: string;
+        }[];
+      } finally {
+        d.close();
+      }
+    };
+    const before = issuesIn((await snapshotOf(first.run.resultVersionId as string)).dir);
+    const target = before.find((i) => i.resolution === "open");
+    if (!target) throw new Error("the fixture has no open issue");
+    const missing = randomUUID();
+    const [ok, bad] = await conn.db
+      .insert(issueResolution)
+      .values([
+        {
+          projectId: pid,
+          issueId: target.id,
+          resolution: "handled",
+          note: "fixed by hand",
+          createdBy: "dev",
+        },
+        { projectId: pid, issueId: missing, resolution: "wont-fix", note: "gone", createdBy: "dev" },
+      ])
+      .returning();
+
+    const second = await runOn({ id: first.run.resultVersionId as string }, ["analyse"]);
+    expect(second.run.state).toBe("finished");
+    const after = issuesIn((await snapshotOf(second.run.resultVersionId as string)).dir);
+    const t = after.find((i) => i.id === target.id);
+    expect(t?.resolution).not.toBe("open");
+    expect(t?.resolution_json).toContain("fixed by hand");
+    const rows = await conn.db.select().from(issueResolution).where(eq(issueResolution.projectId, pid));
+    const byId = new Map(rows.map((x) => [x.id, x]));
+    expect(byId.get(ok.id)).toMatchObject({ appliedRunId: second.run.id, error: null });
+    expect(byId.get(ok.id)?.appliedAt).toBeTruthy();
+    expect(byId.get(bad.id)?.error).toBeTruthy();
+    const kinds = second.list.filter((e) => e.event === "hub-note").map((e) => e.kind);
+    expect(kinds).toEqual(expect.arrayContaining(["resolutions-applied", "resolution-failed"]));
+  });
+
+  test("a run that fails before committing leaves them pending", async () => {
+    const [x] = await conn.db
+      .insert(issueResolution)
+      .values({ projectId: pid, issueId: randomUUID(), resolution: "wont-fix", note: "n", createdBy: "dev" })
+      .returning();
+    // porter can't start: no result version, so nothing is marked applied.
+    const r = await runOn(v1, ["analyse"], { bin: join(tmp, "no-such-porter") });
+    expect(r.run.state).toBe("failed");
+    expect(r.run.resultVersionId).toBeNull();
+    const [row] = await conn.db.select().from(issueResolution).where(eq(issueResolution.id, x.id));
+    expect(row.appliedAt).toBeNull();
+    await conn.db.delete(issueResolution).where(eq(issueResolution.id, x.id));
   });
 });

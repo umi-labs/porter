@@ -264,8 +264,8 @@ describe("run requests", () => {
       );
     try {
       for (const [n, msg] of [
-        [1, "v1 has 1 open error; fix them and push before applying"],
-        [3, "v1 has 3 open errors; fix them and push before applying"],
+        [1, "v1 has 1 open error; resolve them on the Issues page or fix them and re-run before applying"],
+        [3, "v1 has 3 open errors; resolve them on the Issues page or fix them and re-run before applying"],
       ] as const) {
         openErrors = n;
         const r = await go();

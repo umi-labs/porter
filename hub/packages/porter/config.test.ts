@@ -1,6 +1,6 @@
 import { parse } from "smol-toml";
 import { describe, expect, test } from "vitest";
-import { applySetup, readSetup, secretRefs, uploadRefs } from "./config";
+import { addSkip, applySetup, readSetup, removeSkip, secretRefs, skipEntries, uploadRefs } from "./config";
 
 const ID = "0193c1a2-7b3c-7d4e-8f90-123456789abc";
 
@@ -141,5 +141,79 @@ describe("setup toml", () => {
   test("uploadRefs only takes uploads/<uuid>/<name> paths", () => {
     const toml = `[[connectors]]\nkind = "umbraco-json"\npaths = ["uploads/${ID}/a.json", "uploads/${ID}/../x", "local.json", "uploads/nope/a.json"]\n`;
     expect(uploadRefs(toml)).toEqual([{ id: ID, path: `uploads/${ID}/a.json` }]);
+  });
+});
+
+describe("[[skip]] entries", () => {
+  const base = `# Acme migration
+[project]
+name = "Acme" # inline comment
+
+[source]
+adapter = "sanity"
+
+# mapping below
+[mapping.types.post]
+collection = "posts"
+`;
+
+  test("append keeps every existing line and comment", () => {
+    const out = addSkip(base, "drafts.f3bf1d41", 'Duplicate draft of "La Cour"; ask client');
+    expect(out.startsWith(base.trimEnd())).toBe(true);
+    expect(skipEntries(out)).toEqual([
+      { id: "drafts.f3bf1d41", reason: 'Duplicate draft of "La Cour"; ask client' },
+    ]);
+    expect(
+      (parse(out) as { mapping: { types: { post: { collection: string } } } }).mapping.types.post.collection,
+    ).toBe("posts");
+    // Already skipped: unchanged.
+    expect(addSkip(out, "drafts.f3bf1d41", "again")).toBe(out);
+  });
+
+  test("odd ids and reasons are quoted safely", () => {
+    const out = addSkip(base, "https://old.example.com/a?b=c#d", 'line one\nline "two" \\ [[skip]]');
+    expect(skipEntries(out)).toEqual([
+      { id: "https://old.example.com/a?b=c#d", reason: 'line one\nline "two" \\ [[skip]]' },
+    ]);
+    expect(skipEntries(removeSkip(out, "https://old.example.com/a?b=c#d"))).toEqual([]);
+  });
+
+  test("remove takes out only that block; comments, other entries and later tables stay", () => {
+    const toml = `${base}
+[[skip]]
+id = "a"
+reason = "first"
+
+# keep me: about redirects
+[[skip]] # second
+id = "b"
+reason = "second"
+
+[[redirects]]
+from = "/x"
+to = "/y"
+`;
+    const out = removeSkip(toml, "a");
+    expect(skipEntries(out)).toEqual([{ id: "b", reason: "second" }]);
+    expect(out).toContain("# keep me: about redirects");
+    expect(out).toContain("[[skip]] # second");
+    expect(out.startsWith(base.trimEnd())).toBe(true);
+    const out2 = removeSkip(out, "b");
+    expect(skipEntries(out2)).toEqual([]);
+    expect((parse(out2) as { redirects: unknown }).redirects).toEqual([{ from: "/x", to: "/y" }]);
+    expect(out2).toContain("# keep me: about redirects");
+    // Not listed: unchanged.
+    expect(removeSkip(out2, "zzz")).toBe(out2);
+  });
+
+  test("add then remove round-trips to the original", () => {
+    expect(removeSkip(addSkip(base, "x", "y"), "x").trimEnd()).toBe(base.trimEnd());
+  });
+
+  test("refuses edits it can't make safely", () => {
+    expect(() => addSkip(`skip = [{ id = "a", reason = "r" }]\n`, "b", "r")).toThrow(/raw editor/);
+    expect(() => removeSkip(`[[skip]]\nid = "a"\nreason = """\n[not a header]\n"""\n`, "a")).toThrow(
+      /raw editor/,
+    );
   });
 });

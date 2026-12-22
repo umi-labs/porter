@@ -196,3 +196,72 @@ export function applyDestination(prev: string | null, name: string, url: string)
   };
   return stringify(doc);
 }
+
+/** One `[[skip]]` entry: an item porter leaves out, by the source's own id (Sanity _id, WP post id, crawl URL). */
+export type SkipEntry = { id: string; reason: string };
+
+/** The `[[skip]]` entries in a porter.toml (entries without a string id are ignored). */
+export function skipEntries(toml: string): SkipEntry[] {
+  const all = (parse(toml) as Toml).skip;
+  return (Array.isArray(all) ? (all as Toml[]) : []).flatMap((s) =>
+    typeof s?.id === "string" ? [{ id: s.id, reason: typeof s.reason === "string" ? s.reason : "" }] : [],
+  );
+}
+
+const SKIP_HEADER = /^\s*\[\[\s*skip\s*\]\]\s*(#.*)?$/;
+const ANY_HEADER = /^\s*\[/;
+
+/**
+ * Appends a `[[skip]]` entry to the end of `toml`, leaving every existing line (comments included) as it is.
+ * Unchanged if `id` is already skipped. Throws if the result doesn't parse (e.g. `skip` written as an inline array).
+ */
+export function addSkip(toml: string, id: string, reason: string) {
+  if (skipEntries(toml).some((s) => s.id === id)) return toml;
+  // stringify quotes and escapes both values as TOML wants.
+  const block = stringify({ skip: [{ id, reason }] }).trim();
+  const out = `${toml.replace(/\n*$/, "")}\n\n${block}\n`;
+  let after: SkipEntry[] = [];
+  try {
+    after = skipEntries(out);
+  } catch {}
+  if (after.length !== skipEntries(toml).length + 1 || after.at(-1)?.id !== id)
+    throw new Error("porter.toml's skip list could not be added to; edit it in the raw editor");
+  return out;
+}
+
+/**
+ * Removes every `[[skip]]` block whose id is `id`, leaving all other lines as they are. A block runs from its
+ * header to its last key line before the next table header; trailing blank lines and comments stay with what
+ * follows. Throws if the edit can't be made safely (e.g. the id sits in a multi-line string).
+ */
+export function removeSkip(toml: string, id: string) {
+  const before = skipEntries(toml);
+  if (!before.some((s) => s.id === id)) return toml;
+  const lines = toml.split("\n");
+  const drop = new Set<number>();
+  for (let i = 0; i < lines.length; i++) {
+    if (!SKIP_HEADER.test(lines[i])) continue;
+    let end = i + 1;
+    while (end < lines.length && !ANY_HEADER.test(lines[end])) end++;
+    let last = end - 1;
+    while (last > i && /^\s*(#.*)?$/.test(lines[last])) last--;
+    let entry: SkipEntry[] = [];
+    try {
+      entry = skipEntries(lines.slice(i, last + 1).join("\n"));
+    } catch {}
+    if (entry.length === 1 && entry[0].id === id) {
+      for (let j = i; j <= last; j++) drop.add(j);
+      if (i > 0 && !lines[i - 1].trim()) drop.add(i - 1); // the blank line addSkip put before it
+    }
+    i = end - 1;
+  }
+  const out = lines.filter((_, j) => !drop.has(j)).join("\n");
+  let after: SkipEntry[] | null = null;
+  try {
+    after = skipEntries(out);
+  } catch {}
+  const want = before.filter((s) => s.id !== id);
+  if (!after || JSON.stringify(after) !== JSON.stringify(want))
+    throw new Error("this skip entry could not be removed safely; edit porter.toml in the raw editor");
+  return out;
+}

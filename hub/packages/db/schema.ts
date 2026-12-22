@@ -310,6 +310,38 @@ export const runSecret = pgTable(
   (t) => [uniqueIndex("run_secret_name_uq").on(t.projectId, t.name)],
 );
 
+/**
+ * Issue resolutions made on the hub. Issues live in project.db inside each snapshot, which only porter writes:
+ * the worker applies pending rows (`porter issues --resolve`) before the next run's stages and marks them
+ * applied in the same transaction that commits the result version. Pending rows show on the Issues page at once.
+ */
+export const issueResolution = pgTable(
+  "issue_resolution",
+  {
+    id: id(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    /** porter's issue id (UUIDv7, stable across re-runs). */
+    issueId: text("issue_id").notNull(),
+    /** porter's `--as`: handled | wont-fix. */
+    resolution: text("resolution").notNull(),
+    note: text("note").notNull(),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    /** When a run applied it (committed with that run's result); null while pending. */
+    appliedAt: timestamp("applied_at", { withTimezone: true }),
+    appliedRunId: uuid("applied_run_id").references(() => run.id, { onDelete: "set null" }),
+    /** porter's error when it could not apply it (e.g. the issue is gone from that version). */
+    error: text("error"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("issue_resolution_project_idx").on(t.projectId, t.createdAt),
+    // One pending resolution per issue; a new one replaces it.
+    uniqueIndex("issue_resolution_one_pending").on(t.projectId, t.issueId).where(sql`${t.appliedAt} is null`),
+  ],
+);
+
 /** API keys for other services (e.g. Foundry hub). Each acts as its own bot user; only the hash is kept. */
 export const serviceKey = pgTable("service_key", {
   id: id(),
