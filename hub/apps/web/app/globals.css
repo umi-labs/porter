@@ -6,7 +6,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background font-sans text-foreground antialiased;
@@ -14,6 +14,9 @@
   }
   code {
     @apply font-mono;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 30%, transparent);
   }
   button:not(:disabled),
   [role="button"]:not(:disabled) {
@@ -71,18 +74,18 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.553 0.195 38.402);
-  --primary-foreground: oklch(0.98 0.016 73.684);
+  --primary: oklch(0.56 0.165 47);
+  --primary-foreground: oklch(0.99 0.01 70);
   --secondary: oklch(0.967 0.001 286.375);
   --secondary-foreground: oklch(0.21 0.006 285.885);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.5 0 0);
   --accent: oklch(0.553 0.195 38.402);
   --accent-foreground: oklch(0.98 0.016 73.684);
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.54 0.22 25);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --ring: oklch(0.56 0.165 47);
   --chart-1: oklch(0.837 0.128 66.29);
   --chart-2: oklch(0.705 0.213 47.604);
   --chart-3: oklch(0.646 0.222 41.116);
@@ -91,12 +94,12 @@
   --radius: 0.625rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.646 0.222 41.116);
+  --sidebar-primary: oklch(0.56 0.165 47);
   --sidebar-primary-foreground: oklch(0.98 0.016 73.684);
   --sidebar-accent: oklch(0.97 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-ring: oklch(0.56 0.165 47);
 }
 
 .dark {
@@ -106,18 +109,18 @@
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.47 0.157 37.304);
-  --primary-foreground: oklch(0.98 0.016 73.684);
+  --primary: oklch(0.74 0.15 55);
+  --primary-foreground: oklch(0.2 0.04 50);
   --secondary: oklch(0.274 0.006 286.033);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
+  --muted-foreground: oklch(0.72 0 0);
   --accent: oklch(0.47 0.157 37.304);
   --accent-foreground: oklch(0.98 0.016 73.684);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: oklch(0.74 0.15 55);
   --chart-1: oklch(0.837 0.128 66.29);
   --chart-2: oklch(0.705 0.213 47.604);
   --chart-3: oklch(0.646 0.222 41.116);
@@ -125,12 +128,12 @@
   --chart-5: oklch(0.47 0.157 37.304);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.705 0.213 47.604);
-  --sidebar-primary-foreground: oklch(0.98 0.016 73.684);
+  --sidebar-primary: oklch(0.74 0.15 55);
+  --sidebar-primary-foreground: oklch(0.2 0.04 50);
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-ring: oklch(0.74 0.15 55);
 }
 
 /* Porter (Manifest) on top of the shadcn preset b3lV3g17I.
@@ -145,7 +148,7 @@
   --accent-foreground: oklch(0.205 0 0);
 
   /* Porter state tokens. Green = written only. */
-  --ok: oklch(0.53 0.14 150);
+  --ok: oklch(0.49 0.13 150);
   --ok-soft: oklch(0.96 0.03 155);
   --ok-foreground: oklch(1 0 0);
   --warn: oklch(0.52 0.11 82); /* warning text */
@@ -203,7 +206,7 @@
   --color-dry-line: var(--dry-line);
   --color-stale-soft: var(--stale-soft);
 
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-mono: var(--font-mono-face), ui-monospace, monospace;
   --ease-out-mf: cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-enter: enter 280ms var(--ease-out-mf) both;
   --animate-shake: shake 360ms ease-out;

@@ -34,12 +34,7 @@ export function ResetForm({ token, invalid }: { token: string; invalid: boolean 
   if (invalid)
     return (
       <AuthCard title="This link has expired" description="Reset links last an hour and work once.">
-        <Button
-          size="lg"
-          className="press h-10 w-full"
-          nativeButton={false}
-          render={<Link href="/sign-in" />}
-        >
+        <Button size="lg" className="w-full" nativeButton={false} render={<Link href="/sign-in" />}>
           Back to sign in
         </Button>
       </AuthCard>
@@ -47,12 +42,7 @@ export function ResetForm({ token, invalid }: { token: string; invalid: boolean 
   if (done)
     return (
       <AuthCard title="Password changed" description="Sign in with your new password.">
-        <Button
-          size="lg"
-          className="press h-10 w-full"
-          nativeButton={false}
-          render={<Link href="/sign-in" />}
-        >
+        <Button size="lg" className="w-full" nativeButton={false} render={<Link href="/sign-in" />}>
           Sign in
         </Button>
       </AuthCard>
@@ -73,7 +63,7 @@ export function ResetForm({ token, invalid }: { token: string; invalid: boolean 
               minLength={12}
               required
               aria-invalid={bad || undefined}
-              className={cn("h-9", bad && "animate-shake")}
+              className={cn(bad && "animate-shake")}
             />
           </Field>
           <Field data-invalid={bad || undefined}>
@@ -86,7 +76,6 @@ export function ResetForm({ token, invalid }: { token: string; invalid: boolean 
               minLength={12}
               required
               aria-invalid={bad || undefined}
-              className="h-9"
             />
           </Field>
           {message && (
@@ -94,7 +83,7 @@ export function ResetForm({ token, invalid }: { token: string; invalid: boolean 
               {message}
             </p>
           )}
-          <Button type="submit" size="lg" className="press h-10">
+          <Button type="submit" size="lg">
             Save password
           </Button>
         </FieldGroup>

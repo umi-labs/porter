@@ -41,7 +41,7 @@ export function FoundrySitePicker({
         />
         <Combobox.Trigger
           aria-label="Show all Foundry sites"
-          className="press absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground"
+          className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground"
         >
           <ChevronsUpDownIcon className="size-4" />
         </Combobox.Trigger>

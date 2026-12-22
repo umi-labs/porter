@@ -5,6 +5,7 @@ import { ProjectFrame } from "@/components/porter/app-frame";
 import { RunLive } from "@/components/run-live";
 import { roleCan } from "@/lib/permissions";
 import { access } from "@/lib/projects";
+import { runTitle } from "@/lib/run-log";
 import { getRun } from "@/lib/runs";
 import { neededSecrets } from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
@@ -30,7 +31,7 @@ export default async function RunPage({ params }: { params: Promise<{ slug: stri
       role={role}
       user={user}
       active="Overview"
-      page={`Run ${run.id.slice(0, 8)}`}
+      page={runTitle(run)}
       version={snap?.version.number}
     >
       <RunLive

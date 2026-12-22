@@ -1,17 +1,28 @@
 import { fmtNum } from "@/lib/format";
 import type { UrlNode } from "@/lib/url-tree";
 
-/** Fill for a section by how much of it is mapped: red (none) through amber to green (all). */
+/**
+ * Fill for a section by how much of it is mapped, on a neutral ramp (green is kept for "written"): faint when
+ * none is mapped, solid foreground grey when all is. Open errors are drawn separately (`ERR`), never as a fill.
+ */
 export const tone = (n: Pick<UrlNode, "pages" | "mapped">) =>
   n.pages === 0
     ? "var(--muted)"
-    : `color-mix(in oklch, var(--ok) ${Math.round((100 * n.mapped) / n.pages)}%, var(--err))`;
+    : `color-mix(in oklch, var(--foreground) ${8 + Math.round((30 * n.mapped) / n.pages)}%, var(--card))`;
+/** Outline and glyph colour for a node with open errors. */
+export const ERR = "var(--err)";
 
 export const pct = (n: Pick<UrlNode, "pages" | "mapped">) =>
   n.pages ? Math.round((100 * n.mapped) / n.pages) : 0;
 
 export const summary = (n: UrlNode) =>
-  `${fmtNum(n.mapped)}/${fmtNum(n.pages)} mapped${n.broken ? ` · ${fmtNum(n.broken)} broken` : ""}`;
+  [
+    `${fmtNum(n.mapped)}/${fmtNum(n.pages)} mapped`,
+    n.errors ? `${fmtNum(n.errors)} open error${n.errors === 1 ? "" : "s"}` : null,
+    n.broken ? `${fmtNum(n.broken)} errored on the old site` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 /** Finds a node by its path (the views' focus state). */
 export function find(root: UrlNode, path: string): UrlNode | null {
@@ -34,10 +45,13 @@ export function trail(root: UrlNode, path: string): UrlNode[] {
   return out;
 }
 
-export function Legend({ broken = true }: { broken?: boolean }) {
+export function Legend() {
   const swatch = (label: string, mapped: number) => (
     <span className="flex items-center gap-1.5">
-      <span className="size-2.5 rounded-sm" style={{ background: tone({ pages: 100, mapped }) }} />
+      <span
+        className="size-3 rounded-sm ring-1 ring-border"
+        style={{ background: tone({ pages: 100, mapped }) }}
+      />
       {label}
     </span>
   );
@@ -46,11 +60,12 @@ export function Legend({ broken = true }: { broken?: boolean }) {
       {swatch("None mapped", 0)}
       {swatch("Half", 50)}
       {swatch("All mapped", 100)}
-      {broken && (
-        <span className="flex items-center gap-1.5">
-          <span className="size-2.5 rounded-full ring-2 ring-destructive ring-inset" /> Has broken old pages
+      <span className="flex items-center gap-1.5">
+        <span className="flex size-3 items-center justify-center rounded-full bg-err text-[9px] font-extrabold text-white">
+          !
         </span>
-      )}
+        Has open errors
+      </span>
     </div>
   );
 }

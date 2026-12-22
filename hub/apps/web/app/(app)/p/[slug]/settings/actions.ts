@@ -10,31 +10,53 @@ import * as shares from "@/lib/shares";
 const done = (slug: string) => revalidatePath(`/p/${slug}/settings`);
 const str = (f: FormData, k: string) => String(f.get(k) ?? "");
 
-export async function invite(slug: string, f: FormData) {
-  const u = await requireUser();
-  await svc.access(getDb(), u, slug, "manage_members");
-  const input = svc.parse(svc.schemas.invite, { email: str(f, "email"), role: str(f, "role") });
-  await svc.createInvitation(getDb(), u, slug, input);
-  done(slug);
+/** Runs a change and returns its refusal as `{ error }` for the page to show inline, instead of throwing. */
+async function attempt(
+  slug: string,
+  fn: () => Promise<unknown>,
+  /** Already gone (done in another tab): not an error, the list just catches up. */
+  goneIsDone = false,
+): Promise<{ error?: string }> {
+  try {
+    await fn();
+    done(slug);
+    return {};
+  } catch (e) {
+    if (e instanceof svc.HttpError && goneIsDone && e.status === 404) {
+      done(slug);
+      return {};
+    }
+    if (e instanceof svc.HttpError) return { error: e.message };
+    throw e;
+  }
+}
+
+export async function invite(slug: string, _prev: unknown, f: FormData) {
+  const email = str(f, "email").trim();
+  const r = await attempt(slug, async () => {
+    const u = await requireUser();
+    await svc.access(getDb(), u, slug, "manage_members");
+    const input = svc.parse(svc.schemas.invite, { email, role: str(f, "role") });
+    await svc.createInvitation(getDb(), u, slug, input);
+  });
+  return r.error ? { ...r, email, at: Date.now() } : { sent: email, at: Date.now() };
 }
 export async function resend(slug: string, email: string) {
-  await svc.resendInvitations(getDb(), await requireUser(), email, slug);
-  done(slug);
+  return attempt(slug, async () => svc.resendInvitations(getDb(), await requireUser(), email, slug));
 }
 export async function revoke(slug: string, id: string) {
-  await svc.revokeInvitation(getDb(), await requireUser(), slug, id);
-  done(slug);
+  return attempt(slug, async () => svc.revokeInvitation(getDb(), await requireUser(), slug, id), true);
 }
-export async function setRole(slug: string, userId: string, f: FormData) {
-  const u = await requireUser();
-  await svc.access(getDb(), u, slug, "manage_members");
-  const { role } = svc.parse(svc.schemas.setRole, { role: str(f, "role") });
-  await svc.setRole(getDb(), u, slug, userId, role);
-  done(slug);
+export async function setRole(slug: string, userId: string, role: string) {
+  return attempt(slug, async () => {
+    const u = await requireUser();
+    await svc.access(getDb(), u, slug, "manage_members");
+    const input = svc.parse(svc.schemas.setRole, { role });
+    await svc.setRole(getDb(), u, slug, userId, input.role);
+  });
 }
 export async function removeMember(slug: string, userId: string) {
-  await svc.removeMember(getDb(), await requireUser(), slug, userId);
-  done(slug);
+  return attempt(slug, async () => svc.removeMember(getDb(), await requireUser(), slug, userId));
 }
 
 export async function createShare(slug: string, _prev: unknown, f: FormData) {
@@ -52,12 +74,7 @@ export async function createShare(slug: string, _prev: unknown, f: FormData) {
   }
 }
 export async function revokeShare(slug: string, id: string) {
-  try {
-    await shares.revokeShare(getDb(), await requireUser(), slug, id);
-  } catch (e) {
-    if (!(e instanceof svc.HttpError && e.status === 404)) throw e; // already revoked in another tab
-  }
-  done(slug);
+  return attempt(slug, async () => shares.revokeShare(getDb(), await requireUser(), slug, id), true);
 }
 
 /** Run secrets are write-only: the value goes in once and never comes back to the page. */
@@ -73,12 +90,7 @@ export async function putSecret(slug: string, _prev: unknown, f: FormData) {
   }
 }
 export async function deleteSecret(slug: string, name: string) {
-  try {
-    await secrets.deleteSecret(getDb(), await requireUser(), slug, name);
-  } catch (e) {
-    if (!(e instanceof svc.HttpError && e.status === 404)) throw e; // already deleted in another tab
-  }
-  done(slug);
+  return attempt(slug, async () => secrets.deleteSecret(getDb(), await requireUser(), slug, name), true);
 }
 
 export async function setFoundry(slug: string, _prev: unknown, f: FormData) {

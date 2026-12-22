@@ -11,7 +11,7 @@ import { type Role, roleCan } from "@/lib/permissions";
 import { isStaff, listAllProjects, listProjects } from "@/lib/projects";
 import { cn } from "@/lib/utils";
 import { AppSidebar } from "./app-sidebar";
-import { type Crumb, Crumbs, type Tab } from "./frame";
+import { type Crumb, Crumbs, PAGE_WIDTH, type Tab } from "./frame";
 
 /** Signed-in page chrome: the sidebar (projects, the current project's pages, the user menu), a slim bar with breadcrumbs, then the content column. */
 export async function AppFrame({
@@ -20,8 +20,6 @@ export async function AppFrame({
   project,
   role,
   tabs,
-  narrow,
-  wide,
   version,
   here,
   children,
@@ -31,9 +29,6 @@ export async function AppFrame({
   project?: { name: string; slug: string };
   role?: string;
   tabs?: Tab[];
-  narrow?: boolean;
-  /** Use the full width (big tables). */
-  wide?: boolean;
   /** The project version shown beside the breadcrumbs. */
   version?: number;
   /** A hub-level page highlighted in the sidebar. */
@@ -65,32 +60,31 @@ export async function AppFrame({
           role={role}
         />
         <SidebarInset className="bg-transparent">
-          <header className="sticky top-0 z-10 flex min-h-14 items-center gap-2 border-b bg-background px-4 sm:px-6">
-            <SidebarTrigger className="press -ml-2 size-11 pointer-fine:size-8" />
-            {crumbs.length > 0 && (
-              <>
-                <Separator
-                  orientation="vertical"
-                  className="mr-1 data-vertical:h-4 data-vertical:self-center"
-                />
-                <Crumbs crumbs={crumbs} lead={false} />
-                {version != null && (
-                  <Badge
-                    variant="outline"
-                    className="ml-1 font-mono tabular-nums"
-                    title="Latest project version"
-                  >
-                    v{version}
-                  </Badge>
-                )}
-              </>
-            )}
+          <header className="sticky top-0 z-10 border-b bg-background/95 px-4 backdrop-blur-sm sm:px-6">
+            <div className={cn("mx-auto flex min-h-14 w-full items-center gap-2", PAGE_WIDTH)}>
+              <SidebarTrigger className="press -ml-2 size-11 pointer-fine:size-8" />
+              {crumbs.length > 0 && (
+                <>
+                  <Separator
+                    orientation="vertical"
+                    className="mr-1 data-vertical:h-4 data-vertical:self-center"
+                  />
+                  <Crumbs crumbs={crumbs} lead={false} />
+                  {version != null && (
+                    <Badge
+                      variant="outline"
+                      className="ml-1 font-mono tabular-nums"
+                      title="Latest project version"
+                    >
+                      v{version}
+                    </Badge>
+                  )}
+                </>
+              )}
+            </div>
           </header>
           <div
-            className={cn(
-              "mx-auto flex w-full flex-col gap-5 px-4 pt-7 pb-16 text-sm sm:px-6",
-              wide ? "max-w-none" : narrow ? "max-w-[1000px]" : "max-w-[1200px]",
-            )}
+            className={cn("mx-auto flex w-full flex-col gap-6 px-4 pt-8 pb-16 text-sm sm:px-6", PAGE_WIDTH)}
           >
             {children}
           </div>
@@ -125,7 +119,6 @@ export function ProjectFrame({
   role,
   user,
   active,
-  wide,
   version,
   page,
   children,
@@ -134,7 +127,6 @@ export function ProjectFrame({
   role: Role;
   user: { id: string; name: string; email: string };
   active: string;
-  wide?: boolean;
   version?: number;
   /** A page below a tab (a run), shown as the last breadcrumb. */
   page?: string;
@@ -149,14 +141,12 @@ export function ProjectFrame({
   ];
   return (
     <AppFrame
-      wide={wide}
       version={version}
       user={user}
       crumbs={crumbs}
       project={project}
       role={role}
       tabs={projectTabs(project.slug, role, active)}
-      narrow={role === "client"}
     >
       {children}
     </AppFrame>

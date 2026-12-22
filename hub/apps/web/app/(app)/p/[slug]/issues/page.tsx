@@ -21,20 +21,20 @@ export default async function Issues({
   const user = await requireUser();
   const { project, role, snap } = await orStatus(loadProject(getDb(), user, slug, "view_raw"));
   return (
-    <ProjectFrame
-      project={project}
-      role={role}
-      user={user}
-      active="Issues"
-      wide
-      version={snap?.version.number}
-    >
+    <ProjectFrame project={project} role={role} user={user} active="Issues" version={snap?.version.number}>
       <PageTitle
         title="Issues"
-        sub="What Porter found while migrating. 100 per page; nothing is hidden, only paged."
+        sub="What porter found while migrating, grouped by kind and message. Nothing is hidden, only filtered."
       />
       {snap ? (
-        <IssuesView snap={snap} page={page} filter={issueFilter(sp)} base={`/p/${slug}/issues`} full />
+        <IssuesView
+          snap={snap}
+          page={page}
+          filter={issueFilter(sp)}
+          base={`/p/${slug}/issues`}
+          full
+          view={sp.view === "all" ? "all" : "groups"}
+        />
       ) : (
         <NoSnapshot />
       )}

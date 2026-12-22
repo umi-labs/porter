@@ -71,7 +71,7 @@ export function PeopleTable({
       <FilterBar
         fields={filters}
         end={
-          <Button size="sm" className="press h-8" onClick={() => openSheet()}>
+          <Button onClick={() => openSheet()}>
             <PlusIcon /> Invite person
           </Button>
         }
@@ -111,8 +111,8 @@ export function PeopleTable({
                 <TableRow key={`i:${p.email}`}>
                   <TableCell>
                     <span className="flex items-center gap-2">
-                      <Avatar className="size-7">
-                        <AvatarFallback className="text-[10px]">{initials(p.email)}</AvatarFallback>
+                      <Avatar className="size-8">
+                        <AvatarFallback className="text-xs font-medium">{initials(p.email)}</AvatarFallback>
                       </Avatar>
                       <Badge variant="outline" className="border-dashed">
                         Invited
@@ -152,8 +152,10 @@ export function PeopleTable({
                 <TableRow key={p.id}>
                   <TableCell>
                     <span className="flex items-center gap-2">
-                      <Avatar className="size-7">
-                        <AvatarFallback className="text-[10px]">{initials(p.name || p.email)}</AvatarFallback>
+                      <Avatar className="size-8">
+                        <AvatarFallback className="text-xs font-medium">
+                          {initials(p.name || p.email)}
+                        </AvatarFallback>
                       </Avatar>
                       <span className="font-medium">{p.name}</span>
                       {p.staff && <Badge variant="outline">Staff</Badge>}
@@ -238,13 +240,14 @@ function Chips({ items }: { items: { key: string; label: string; faded?: boolean
   return (
     <span className="flex flex-wrap gap-1">
       {items.map((i) => (
+        // Expired invitations: muted text on an outline (not faded opacity, which fails contrast), and said in words.
         <Badge
           key={i.key}
-          variant="secondary"
-          className={i.faded ? "opacity-60" : undefined}
-          title={i.faded ? "Expired" : undefined}
+          variant={i.faded ? "outline" : "secondary"}
+          className={i.faded ? "border-dashed text-muted-foreground" : undefined}
         >
           {i.label}
+          {i.faded && " · expired"}
         </Badge>
       ))}
     </span>
@@ -255,9 +258,7 @@ function RowMenu({ label, children }: { label: string; children: React.ReactNode
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={
-          <Button variant="ghost" size="icon" className="press size-8" aria-label={`Actions for ${label}`} />
-        }
+        render={<Button variant="ghost" size="icon" aria-label={`Actions for ${label}`} />}
       >
         <EllipsisIcon />
       </DropdownMenuTrigger>

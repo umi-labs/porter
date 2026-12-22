@@ -1,6 +1,6 @@
 import { getDb } from "@porter-hub/db";
 import { ProjectFrame } from "@/components/porter/app-frame";
-import { PageTitle } from "@/components/porter/frame";
+import { FORM_WIDTH, PageTitle } from "@/components/porter/frame";
 import { Uploader } from "@/components/uploader";
 import { roleCan } from "@/lib/permissions";
 import { requireUser } from "@/lib/session";
@@ -19,14 +19,21 @@ export default async function Uploads({ params }: { params: Promise<{ slug: stri
     <ProjectFrame project={project} role={role} user={user} active="Uploads">
       <PageTitle
         title="Uploads"
-        sub={`Send us your site’s files. Up to ${gb} GB each. If your connection drops, come back to this page, pick the same file, and it carries on from where it stopped.`}
+        sub={
+          <span className="block max-w-[75ch]">
+            Send us your site’s files, up to {gb} GB each. If your connection drops, come back to this page
+            and pick the same file: it carries on from where it stopped.
+          </span>
+        }
       />
-      <Uploader
-        slug={slug}
-        canUpload={roleCan(role, "upload")}
-        canDownload={roleCan(role, "push")}
-        maxBytes={maxBytes()}
-      />
+      <div className={FORM_WIDTH}>
+        <Uploader
+          slug={slug}
+          canUpload={roleCan(role, "upload")}
+          canDownload={roleCan(role, "push")}
+          maxBytes={maxBytes()}
+        />
+      </div>
     </ProjectFrame>
   );
 }

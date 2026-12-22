@@ -133,11 +133,11 @@ export function AppSidebar({
               <SidebarMenuButton
                 className={row}
                 isActive={!current && !here}
-                tooltip="Overview"
+                tooltip="All projects"
                 render={<Link href="/" aria-current={current || here ? undefined : "page"} />}
               >
                 <LayersIcon />
-                <span>Overview</span>
+                <span>All projects</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
             {projects.map((p) => {
@@ -204,7 +204,7 @@ function UserMenu({ who, role }: { who: string; role?: string }) {
             render={<SidebarMenuButton size="lg" className="press data-popup-open:bg-sidebar-accent" />}
           >
             <Avatar className="size-8">
-              <AvatarFallback className="text-[10px]">{initials(who)}</AvatarFallback>
+              <AvatarFallback className="text-xs font-medium">{initials(who)}</AvatarFallback>
             </Avatar>
             <span className="grid min-w-0 flex-1 text-left leading-tight">
               <span className="truncate text-sm font-medium">{who}</span>

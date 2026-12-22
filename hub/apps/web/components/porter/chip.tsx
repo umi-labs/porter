@@ -75,51 +75,50 @@ export const LOOKS: Record<State, Look> = {
   },
 };
 
-/** A state chip: always a glyph and a word, never colour alone. `label` replaces the word (keep it a word). */
-export function Chip({ state, label, title }: { state: State; label?: ReactNode; title?: string }) {
+/**
+ * A state chip: always a glyph and a word, never colour alone. `label` replaces the word (keep it a word).
+ * `stale` keeps the previous result's shape but drains its colour and adds ↻, so it reads as "was", not "is",
+ * without dropping text contrast (no opacity).
+ */
+export function Chip({
+  state,
+  label,
+  title,
+  stale,
+}: {
+  state: State;
+  label?: ReactNode;
+  title?: string;
+  stale?: boolean;
+}) {
   const l = LOOKS[state];
   return (
     <Badge
       data-state={state}
+      data-stale={stale || undefined}
       title={title}
-      className={cn("h-6 max-w-full self-start rounded-md px-2 pl-1.5 text-xs font-medium", l.chip)}
+      className={cn(
+        "h-6 max-w-full self-start rounded-md px-2 pl-1.5 text-xs font-medium",
+        l.chip,
+        stale && "border-dashed border-border bg-transparent text-muted-foreground grayscale",
+      )}
     >
       <span
         aria-hidden="true"
         className={cn(
-          "inline-flex size-3.5 flex-none items-center justify-center border-[1.5px] text-[9px] leading-none font-extrabold",
+          "inline-flex size-4 flex-none items-center justify-center border-[1.5px] text-[11px] leading-none font-extrabold",
           l.dot,
         )}
       >
         {l.glyph}
       </span>
       <span className="truncate">{label ?? l.word}</span>
+      {stale && (
+        <span className="flex-none" title="Out of date">
+          <span aria-hidden="true">↻</span>
+          <span className="sr-only">, out of date</span>
+        </span>
+      )}
     </Badge>
-  );
-}
-
-/**
- * Stale is a modifier on the previous result, not a replacement: the result stays (dimmed to 62%) and the reason
- * is shown beside it, undimmed.
- */
-export function Stale({
-  reason,
-  plain,
-  children,
-}: {
-  reason: string | null;
-  /** Client copy: the dim stays, the reason is just "Needs re-running". */
-  plain?: boolean;
-  children: ReactNode;
-}) {
-  if (!reason) return <>{children}</>;
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex min-w-0 flex-col gap-1.5 opacity-[.62]">{children}</div>
-      <span className="text-xs text-muted-foreground">
-        <span aria-hidden="true">↻ </span>
-        {plain ? "Needs re-running" : `Stale: ${reason}`}
-      </span>
-    </div>
   );
 }

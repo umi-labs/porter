@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 
 export type Tone = "err" | "warn" | "info" | "ok" | "int" | "dry";
@@ -41,7 +41,15 @@ export function Banner({
 }) {
   const t = TONES[tone];
   return (
-    <Alert role={role} className={cn("animate-enter gap-x-3! px-4 py-3 text-sm", t.box)}>
+    <Alert
+      role={role}
+      className={cn(
+        "animate-enter gap-x-3! px-4 py-3 text-sm",
+        // The action sits right of the text from 640px, below it on a phone; never over it.
+        aside && "sm:grid-cols-[auto_1fr_auto]!",
+        t.box,
+      )}
+    >
       <svg viewBox="0 0 20 20" className="size-5!" aria-hidden="true">
         {t.square ? (
           <rect width="20" height="20" rx="4" className={t.shape} />
@@ -54,7 +62,11 @@ export function Banner({
       </svg>
       <AlertTitle className="text-sm font-semibold text-foreground">{title}</AlertTitle>
       {children && <AlertDescription className="text-sm text-foreground/80">{children}</AlertDescription>}
-      {aside && <AlertAction>{aside}</AlertAction>}
+      {aside && (
+        <div className="col-start-2 mt-2 flex sm:col-start-3 sm:row-span-2 sm:row-start-1 sm:mt-0 sm:self-center">
+          {aside}
+        </div>
+      )}
     </Alert>
   );
 }

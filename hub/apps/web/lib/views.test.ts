@@ -290,15 +290,22 @@ describe("snapshot queries", () => {
   });
   test("urls", () => {
     expect(urlsPage(snapDir, 1)?.rows).toEqual([
-      { url: "/about", status: 200, target: "document", targetTitle: "About us" },
-      { url: "/gone", status: 404, target: "none", targetTitle: null },
+      {
+        url: "/about",
+        status: 200,
+        target: "document",
+        targetTitle: "About us",
+        targetPath: null,
+        errors: 0,
+      },
+      { url: "/gone", status: 404, target: "none", targetTitle: null, targetPath: null, errors: 0 },
     ]);
     expect(urlsPage(snapDir, 1)?.counts).toEqual({ all: 2, mapped: 1, unmapped: 1 });
   });
   test("every adapter route for the structure views (not the crawl copy)", () => {
     expect(urlRows(snapDir)).toEqual([
-      { url: "/about", status: 200, mapped: true },
-      { url: "/gone", status: 404, mapped: false },
+      { url: "/about", status: 200, mapped: true, errors: 0 },
+      { url: "/gone", status: 404, mapped: false, errors: 0 },
     ]);
   });
   test("url filters: mapped or not, and search", () => {

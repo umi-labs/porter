@@ -120,7 +120,7 @@ export function ProfileForm({
           <Input id="name" name="name" defaultValue={name} required maxLength={100} autoComplete="name" />
         </div>
         <Note msg={nameMsg} />
-        <Button type="submit" variant="outline" className="press self-start" disabled={busy === "name"}>
+        <Button type="submit" variant="outline" className="self-start" disabled={busy === "name"}>
           Save name
         </Button>
       </form>
@@ -134,7 +134,7 @@ export function ProfileForm({
           </p>
         </div>
         <Note msg={emailMsg} />
-        <Button type="submit" variant="outline" className="press self-start" disabled={busy === "email"}>
+        <Button type="submit" variant="outline" className="self-start" disabled={busy === "email"}>
           Change email
         </Button>
       </form>
@@ -182,7 +182,7 @@ export function ProfileForm({
             />
           </div>
           <Note msg={pwMsg} />
-          <Button type="submit" variant="outline" className="press self-start" disabled={busy === "pw"}>
+          <Button type="submit" variant="outline" className="self-start" disabled={busy === "pw"}>
             Change password
           </Button>
         </form>

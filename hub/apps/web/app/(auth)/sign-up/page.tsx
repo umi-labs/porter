@@ -38,11 +38,11 @@ export default function SignUpPage() {
         <FieldGroup className="gap-3">
           <Field>
             <FieldLabel htmlFor="name">Name</FieldLabel>
-            <Input id="name" name="name" autoComplete="name" required className="h-9" />
+            <Input id="name" name="name" autoComplete="name" required />
           </Field>
           <Field>
             <FieldLabel htmlFor="email">Email (the invited address)</FieldLabel>
-            <Input id="email" name="email" type="email" autoComplete="username" required className="h-9" />
+            <Input id="email" name="email" type="email" autoComplete="username" required />
           </Field>
           <Field>
             <FieldLabel htmlFor="password">Password (12+ characters)</FieldLabel>
@@ -53,10 +53,9 @@ export default function SignUpPage() {
               autoComplete="new-password"
               minLength={12}
               required
-              className="h-9"
             />
           </Field>
-          <Button type="submit" size="lg" className="press h-10">
+          <Button type="submit" size="lg">
             Create account
           </Button>
         </FieldGroup>

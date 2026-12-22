@@ -88,7 +88,7 @@ export function DeleteSheet({
             )}
           </div>
           <SheetFooter>
-            <Button type="submit" variant="destructive" className="press" disabled={pending}>
+            <Button type="submit" variant="destructive" disabled={pending}>
               {pending ? "Deleting…" : "Delete account"}
             </Button>
           </SheetFooter>

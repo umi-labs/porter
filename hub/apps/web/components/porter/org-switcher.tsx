@@ -23,9 +23,7 @@ export function OrgSwitcher({ orgs, current }: { orgs: Org[]; current: Org | nul
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<SidebarMenuButton size="lg" className="press" aria-busy={pending} tooltip={label} />}
-          >
+          <DropdownMenuTrigger render={<SidebarMenuButton size="lg" aria-busy={pending} tooltip={label} />}>
             <Avatar className="size-8 rounded-md">
               <AvatarFallback className="rounded-md bg-primary text-xs text-primary-foreground">
                 {label[0]}

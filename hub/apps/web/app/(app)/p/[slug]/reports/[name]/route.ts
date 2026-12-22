@@ -8,6 +8,14 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: Promise<{ slug: string; name: string }> }) {
   const { slug, name } = await params;
+  // A browser opening a JSON report gets the readable page; ?raw (downloads, scripts) gets the file.
+  const url = new URL(req.url);
+  if (
+    name.endsWith(".json") &&
+    !url.searchParams.has("raw") &&
+    (req.headers.get("accept") ?? "").includes("text/html")
+  )
+    return Response.redirect(new URL(`/p/${slug}/report/${name}`, url), 303);
   const s = await getAuth().api.getSession({ headers: req.headers });
   if (!s) return new Response("Sign in required", { status: 401 });
   try {

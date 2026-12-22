@@ -56,11 +56,11 @@ export function FoundryForm({
             aria-invalid={bad || undefined}
           />
         )}
-        <Button type="submit" disabled={pending || (!!orgs && !picked)} className="press">
+        <Button type="submit" disabled={pending || (!!orgs && !picked)}>
           {current ? "Save" : "Connect"}
         </Button>
         {current && (
-          <Button type="submit" name="clear" value="1" variant="outline" disabled={pending} className="press">
+          <Button type="submit" name="clear" value="1" variant="outline" disabled={pending}>
             Unlink
           </Button>
         )}

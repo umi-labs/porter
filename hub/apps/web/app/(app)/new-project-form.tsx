@@ -1,11 +1,13 @@
 "use client";
 import { useActionState, useState } from "react";
 import { type FoundrySite, FoundrySitePicker } from "@/components/porter/foundry-site-picker";
+import { FORM_WIDTH } from "@/components/porter/frame";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import type { FoundrySites } from "@/lib/foundry-sites";
+import { cn } from "@/lib/utils";
 import { createFromFoundry, createProject } from "./actions";
 
 /** Name, and an optional slug (made from the name when left empty). */
@@ -23,7 +25,7 @@ export function NewProjectForm({
   );
   const [picked, setPicked] = useState<FoundrySite | null>(null);
   return (
-    <Card className="mt-6">
+    <Card className={cn("mt-6 w-full", FORM_WIDTH)}>
       <CardHeader>
         <CardTitle className="text-sm font-semibold">New project</CardTitle>
         <CardDescription>
@@ -40,7 +42,6 @@ export function NewProjectForm({
               placeholder="Project name"
               required
               maxLength={120}
-              className="h-9"
             />
           </div>
           <div className="flex min-w-0 flex-[1_1_160px]">
@@ -51,7 +52,7 @@ export function NewProjectForm({
               pattern="[a-z0-9]+(-[a-z0-9]+)*"
               maxLength={60}
               title="Lowercase letters, digits and single hyphens"
-              className="h-9 font-mono"
+              className="font-mono"
             />
           </div>
           <Button type="submit" size="lg" disabled={pending} className="press h-9 px-4">

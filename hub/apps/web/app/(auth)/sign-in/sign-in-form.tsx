@@ -43,7 +43,7 @@ export function SignInForm({ foundry, github }: { foundry: boolean; github: bool
       <Button
         variant="outline"
         size="lg"
-        className="press h-10 w-full"
+        className="w-full"
         onClick={() => authClient.signIn.social({ provider: "google", callbackURL: "/" })}
       >
         Continue with Google <span className="font-normal text-muted-foreground">· Umi staff</span>
@@ -52,7 +52,7 @@ export function SignInForm({ foundry, github }: { foundry: boolean; github: bool
         <Button
           variant="outline"
           size="lg"
-          className="press h-10 w-full"
+          className="w-full"
           onClick={() => authClient.signIn.social({ provider: "foundry", callbackURL: "/" })}
         >
           Continue with Foundry hub <span className="font-normal text-muted-foreground">· Umi staff</span>
@@ -63,7 +63,7 @@ export function SignInForm({ foundry, github }: { foundry: boolean; github: bool
         <Button
           variant="outline"
           size="lg"
-          className="press h-10 w-full"
+          className="w-full"
           onClick={() => authClient.signIn.social({ provider: "github", callbackURL: "/" })}
         >
           Continue with GitHub <span className="font-normal text-muted-foreground">· Umi staff</span>
@@ -77,7 +77,7 @@ export function SignInForm({ foundry, github }: { foundry: boolean; github: bool
           <FieldGroup className="gap-3">
             <Field>
               <FieldLabel htmlFor="email">Email</FieldLabel>
-              <Input id="email" name="email" type="email" autoComplete="username" required className="h-9" />
+              <Input id="email" name="email" type="email" autoComplete="username" required />
             </Field>
             <Field data-invalid={bad || undefined}>
               <FieldLabel htmlFor="password">Password</FieldLabel>
@@ -89,10 +89,10 @@ export function SignInForm({ foundry, github }: { foundry: boolean; github: bool
                 autoComplete="current-password"
                 required
                 aria-invalid={bad || undefined}
-                className={cn("h-9", bad && "animate-shake")}
+                className={cn(bad && "animate-shake")}
               />
             </Field>
-            <Button type="submit" size="lg" className="press h-10">
+            <Button type="submit" size="lg">
               Sign in
             </Button>
           </FieldGroup>
@@ -109,10 +109,9 @@ export function SignInForm({ foundry, github }: { foundry: boolean; github: bool
                 autoComplete="email"
                 placeholder="you@company.com"
                 required
-                className="h-9"
               />
             </Field>
-            <Button type="submit" size="lg" className="press h-10">
+            <Button type="submit" size="lg">
               Email me a sign-in link
             </Button>
           </FieldGroup>
@@ -120,7 +119,7 @@ export function SignInForm({ foundry, github }: { foundry: boolean; github: bool
       )}
       <Button
         variant="link"
-        className="min-h-11 self-start px-0 text-sm"
+        className="h-auto min-h-8 self-start px-0 text-sm font-normal text-muted-foreground hover:text-foreground pointer-coarse:min-h-11"
         onClick={() => {
           setUsePassword(!usePassword);
           setMessage("");

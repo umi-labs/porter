@@ -94,6 +94,10 @@ const adapterOf = (dir: string) => {
   }
 };
 /** Runs `fn` against project.db opened read-only; null only for "no such table/column" (older snapshot). Other errors throw. */
+/** Older snapshots may lack the issues table; URL views then show no error counts rather than failing. */
+const hasIssues = (q: (sql: string) => Row[]) =>
+  q("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'issues'").length > 0;
+
 export function withDb<T>(
   dir: string,
   fn: (q: (sql: string, ...a: (string | number)[]) => Row[]) => T,
@@ -366,7 +370,15 @@ export function urlsPage(dir: string, page: number, f: UrlFilter = {}) {
     const rows = q(
       `SELECT ${U.url} AS url, json_extract(r.data, '$.http_status') AS status, ${U.target} AS target,
          (SELECT coalesce(json_extract(t.data, '$.title'), json_extract(t.data, '$.filename'), json_extract(t.data, '$.url'))
-            FROM items t WHERE t.id = (SELECT value FROM json_each(r.data, '$.target'))) AS target_title
+            FROM items t WHERE t.id = (SELECT value FROM json_each(r.data, '$.target'))) AS target_title,
+         (SELECT json_extract(t.data, '$.path')
+            FROM items t WHERE t.id = (SELECT value FROM json_each(r.data, '$.target'))) AS target_path,
+         ${
+           hasIssues(q)
+             ? `(SELECT count(*) FROM issues i WHERE i.deleted_at IS NULL AND i.resolution = 'open' AND i.severity = 'error'
+            AND i.item_id IN (r.id, coalesce((SELECT value FROM json_each(r.data, '$.target')), '')))`
+             : "0"
+         } AS errors
          ${groupSql ? `, ${groupSql} AS grp` : ""}
        FROM items r WHERE ${R_ROUTES}${sql}
        ORDER BY ${groupSql ? "grp, " : ""}lower(coalesce(${U.url}, '')), r.id LIMIT ${PAGE_SIZE} OFFSET ?`,
@@ -378,6 +390,10 @@ export function urlsPage(dir: string, page: number, f: UrlFilter = {}) {
       status: r.status == null ? null : Number(r.status),
       target: String(r.target),
       targetTitle: r.target_title == null ? null : String(r.target_title),
+      /** The new site's path for the mapped item, when it has one. */
+      targetPath: r.target_path == null ? null : String(r.target_path),
+      /** Open error issues on this URL or the item it maps to. */
+      errors: Number(r.errors ?? 0),
       ...(groupSql ? { group: String(r.grp) } : {}),
     }));
     return { ...pageOf(rows, total, page), counts, statuses: count("status"), targets: count("target") };
@@ -388,10 +404,20 @@ export function urlsPage(dir: string, page: number, f: UrlFilter = {}) {
 export function urlRows(dir: string, f: UrlFilter = {}) {
   const adapter = adapterOf(dir);
   const { sql, a } = urlWhere(f);
-  return withDb(dir, (q) =>
-    q(
-      `SELECT ${U.url} AS url, json_extract(r.data, '$.http_status') AS status,
-         json_type(r.data, '$.target') = 'object' AS mapped
+  return withDb(dir, (q) => {
+    // Open errors per item, counted once here rather than per route (issues has no item_id index).
+    const errs = new Map<string, number>();
+    for (const r of !hasIssues(q)
+      ? []
+      : q(
+          `SELECT item_id, count(*) AS n FROM issues
+       WHERE deleted_at IS NULL AND resolution = 'open' AND severity = 'error' AND item_id != '' GROUP BY item_id`,
+        ))
+      errs.set(String(r.item_id), Number(r.n));
+    return q(
+      `SELECT r.id, ${U.url} AS url, json_extract(r.data, '$.http_status') AS status,
+         json_type(r.data, '$.target') = 'object' AS mapped,
+         (SELECT value FROM json_each(r.data, '$.target')) AS target_id
        FROM items r WHERE ${R_ROUTES}${sql} ORDER BY lower(coalesce(${U.url}, '')), r.id`,
       adapter,
       ...a,
@@ -399,8 +425,10 @@ export function urlRows(dir: string, f: UrlFilter = {}) {
       url: String(r.url ?? ""),
       status: r.status == null ? null : Number(r.status),
       mapped: Number(r.mapped) === 1,
-    })),
-  );
+      errors:
+        (errs.get(String(r.id)) ?? 0) + (r.target_id == null ? 0 : (errs.get(String(r.target_id)) ?? 0)),
+    }));
+  });
 }
 
 /** Names of the .html/.json files directly under reports/. This list is the only way a name reaches the filesystem. */

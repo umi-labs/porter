@@ -14,3 +14,22 @@ export function fmtAgo(d: Date, now: Date = new Date()) {
   if (days < 7) return `${days} days ago`;
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 }
+
+/**
+ * The house style for times (all UTC, like the rest of the hub):
+ * - lists and tables: `fmtAgo` as the text, `fmtDateTime` in the element's `title`;
+ * - page headers and details: `fmtDateTime`;
+ * - compact cells that must show the clock: `fmtShort` ("22 Dec 00:18", year added when it isn't this year).
+ * Never `toISOString()` or `toLocaleString()` in UI.
+ */
+export function fmtShort(d: Date, now: Date = new Date()) {
+  const sameYear = d.getUTCFullYear() === now.getUTCFullYear();
+  const day = d.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+    timeZone: "UTC",
+  });
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+  return `${day} ${time}`;
+}

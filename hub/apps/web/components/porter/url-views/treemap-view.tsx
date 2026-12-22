@@ -3,7 +3,7 @@ import { treemap, treemapSquarify } from "d3-hierarchy";
 import { useMemo, useState } from "react";
 import type { UrlNode } from "@/lib/url-tree";
 import { weighted } from "./hierarchy";
-import { Breadcrumb, find, Legend, pressable, summary, tone } from "./shared";
+import { Breadcrumb, ERR, find, Legend, pressable, summary, tone } from "./shared";
 import { useWidth } from "./use-width";
 
 /** Sections as rectangles sized by page count, two levels at a time; click one to zoom in. */
@@ -57,18 +57,21 @@ export function TreemapView({ root }: { root: UrlNode }) {
                   height={h}
                   rx={3}
                   fill={tone(n)}
-                  fillOpacity={d.depth === 1 && zoomable ? 0.18 : 0.62}
-                  stroke="var(--card)"
-                  strokeWidth={1}
+                  fillOpacity={d.depth === 1 && zoomable ? 0.35 : 1}
+                  stroke={n.errors ? ERR : "var(--card)"}
+                  strokeWidth={n.errors ? 1.5 : 1}
                 />
                 {w > 48 && h > 16 && (
                   <text
                     x={6}
                     y={14}
-                    className="pointer-events-none fill-foreground text-[11px]"
+                    className={`pointer-events-none text-[11px] ${n.errors ? "fill-err" : "fill-foreground"}`}
                     fontWeight={d.depth === 1 && zoomable ? 600 : 400}
                   >
-                    {clip(zoomable || n.more ? `${n.name} · ${n.pages}` : n.name, w)}
+                    {clip(
+                      `${n.errors ? "! " : ""}${zoomable || n.more ? `${n.name} · ${n.pages}` : n.name}`,
+                      w,
+                    )}
                   </text>
                 )}
               </g>
@@ -76,7 +79,7 @@ export function TreemapView({ root }: { root: UrlNode }) {
           })}
         </svg>
       </div>
-      <Legend broken={false} />
+      <Legend />
     </div>
   );
 }
