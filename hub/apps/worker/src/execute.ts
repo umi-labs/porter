@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import {
   auditLog,
+  issueResolution,
   mediaObject,
   project,
   projectVersion,
@@ -34,7 +35,7 @@ import {
 } from "@porter-hub/porter";
 import { deleteObject, getStream, keys, putFile } from "@porter-hub/storage/s3";
 import { extractTarZst, packTarZst } from "@porter-hub/storage/tar";
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { type Db, HEARTBEAT_MS, heartbeat, LEASE_MS, notify, type Run } from "./claim";
 
 export type Settings = {
@@ -400,6 +401,10 @@ export async function execute(db: Db, r: Run, s: Settings) {
     redact = redactor(values);
     const runEnv: Record<string, string> = { ...env, ...values };
 
+    // Issue resolutions made on the hub since the last run: into project.db before any stage, so they hold for
+    // this run's stages and ride along in its result. Marked applied only when that result commits.
+    const resolved = await applyResolutions(db, r.projectId, dir, s.bin, env, events.push);
+
     // ---- run porter, one invocation per stage (or one `porter run` for all) ----
     const stages = r.stages[0] === "all" ? "all" : (r.stages as StageName[]);
     let last: Exit | undefined;
@@ -434,7 +439,7 @@ export async function execute(db: Db, r: Run, s: Settings) {
     if (last.error) return await finish(o.state, o.exitCode, o.error); // could not even start
 
     // ---- result: pack, upload, then commit the version and the final state in one transaction ----
-    await commitResult(db, r, base, dir, scratch, originalToml, s.bin, env, o, {
+    await commitResult(db, r, base, dir, scratch, originalToml, s.bin, env, o, resolved, {
       note: events.push,
       insertIn: events.insertIn,
       holdLease,
@@ -454,6 +459,50 @@ export async function execute(db: Db, r: Run, s: Settings) {
   }
 }
 
+type Resolved = { id: string; error: string | null };
+
+/**
+ * Runs `porter issues --resolve` for each pending hub resolution of this project. One that porter refuses (the
+ * issue isn't in this version) is reported in the run log and still counted as applied, with its error, so it
+ * isn't retried forever.
+ */
+async function applyResolutions(
+  db: Db,
+  projectId: string,
+  dir: string,
+  bin: string,
+  env: Record<string, string>,
+  note: (e: StoredEvent) => void,
+): Promise<Resolved[]> {
+  const pending = await db
+    .select()
+    .from(issueResolution)
+    .where(and(eq(issueResolution.projectId, projectId), isNull(issueResolution.appliedAt)));
+  const out: Resolved[] = [];
+  for (const x of pending) {
+    const args = ["--json", "--project", dir, "issues", "--resolve", x.issueId, "--as", x.resolution];
+    try {
+      await execFileP(bin, [...args, "--note", x.note], { env, timeout: 60_000 });
+      out.push({ id: x.id, error: null });
+    } catch (e) {
+      const err = String((e as { stderr?: string }).stderr || (e as Error).message)
+        .trim()
+        .split("\n")[0]
+        .slice(0, 500);
+      out.push({ id: x.id, error: err });
+      note({ event: "hub-note", kind: "resolution-failed", message: `issue ${x.issueId}: ${err}` });
+    }
+  }
+  const ok = out.filter((x) => !x.error).length;
+  if (ok)
+    note({
+      event: "hub-note",
+      kind: "resolutions-applied",
+      message: `${ok} issue resolution${ok === 1 ? "" : "s"} made on the hub applied before the stages`,
+    });
+  return out;
+}
+
 async function commitResult(
   db: Db,
   r: Run,
@@ -464,6 +513,7 @@ async function commitResult(
   bin: string,
   env: Record<string, string>,
   final: Final,
+  resolved: Resolved[],
   hooks: {
     note: (e: StoredEvent) => void;
     insertIn: (tx: Tx, e: StoredEvent[]) => Promise<void>;
@@ -604,6 +654,11 @@ async function commitResult(
         targetId: v.id,
         detail: { number: n, size, run: r.id, base: base.number, newMedia: fresh.length },
       });
+      for (const x of resolved)
+        await tx
+          .update(issueResolution)
+          .set({ appliedAt: new Date(), appliedRunId: r.id, error: x.error })
+          .where(and(eq(issueResolution.id, x.id), isNull(issueResolution.appliedAt)));
       // Events first, then the state: a stream that sees the final state has every event.
       await hooks.insertIn(tx, [...notes, { event: "hub-result", version: n }]);
       await hooks.finishIn(tx, final, v.id);

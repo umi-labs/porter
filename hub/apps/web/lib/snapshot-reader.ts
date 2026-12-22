@@ -240,7 +240,8 @@ export function issuesPage(dir: string, page: number, full: boolean, f: IssueFil
     const sev = "CASE i.severity WHEN 'error' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END";
     const order = group ? `${group === "severity" ? sev : `i.${group}`}, ${sev}, i.id` : `${sev}, i.id`;
     const rows = q(
-      `SELECT i.kind, i.severity, i.message, i.stage, i.resolution, i.item_id,
+      `SELECT i.id, i.kind, i.severity, i.message, i.stage, i.resolution, i.item_id,
+         (SELECT t.source_id FROM items t WHERE t.id = i.item_id) AS source_id,
          (SELECT coalesce(json_extract(t.data, '$.title'), json_extract(t.data, '$.filename'))
             FROM items t WHERE t.id = i.item_id) AS item_title
        FROM issues i WHERE ${sql}
@@ -258,6 +259,9 @@ export function issuesPage(dir: string, page: number, full: boolean, f: IssueFil
             stage: String(r.stage),
             resolution: String(r.resolution),
             itemId: String(r.item_id),
+            id: String(r.id),
+            /** The item's id in the source (what `[[skip]]` names); null when the issue has no item. */
+            sourceId: r.source_id == null ? null : String(r.source_id),
           }
         : {}),
     }));

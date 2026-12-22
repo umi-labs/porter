@@ -105,6 +105,7 @@ export function projectTabs(slug: string, role: Role, active: string): Tab[] {
   const tabs: [string, string, boolean][] = [
     ["Overview", "", true],
     ["Issues", "/issues", roleCan(role, "view_raw")],
+    ["Skipped", "/skipped", roleCan(role, "view_raw")],
     ["URLs", "/urls", roleCan(role, "view_raw")],
     ["Uploads", "/uploads", roleCan(role, "view")],
     ["Setup", "/setup", roleCan(role, "push")],

@@ -607,12 +607,18 @@ export function IssuesView({
   base,
   full,
   filter = {},
+  pending,
+  actions,
 }: {
   snap: Snapshot;
   page: number;
   base: string;
   full: boolean;
   filter?: IssueFilter;
+  /** Resolutions made on the hub that the next run applies, by issue id (shown in place of porter's). */
+  pending?: Map<string, { resolution: string; note: string }>;
+  /** Per-row actions (staff who can edit). */
+  actions?: (row: { id: string; sourceId: string | null; itemTitle: string | null }) => ReactNode;
 }) {
   const p = issuesPage(snap.dir, page, full, filter);
   if (!p) return <Missing snap={snap} />;
@@ -657,6 +663,7 @@ export function IssuesView({
     ...(full ? ["Message"] : []),
     "Item",
     ...(full ? ["Stage", "Resolution"] : []),
+    ...(full && actions ? [""] : []),
   ];
   const groups = { kind: p.kinds, severity: p.severities, stage: p.stages };
   return (
@@ -698,7 +705,23 @@ export function IssuesView({
                 <TableCell className="whitespace-normal break-words">{r.itemTitle ?? ""}</TableCell>
                 {full && <TableCell>{"stage" in r ? r.stage : ""}</TableCell>}
                 {full && (
-                  <TableCell>{"resolution" in r ? <Resolution value={r.resolution ?? ""} /> : ""}</TableCell>
+                  <TableCell>
+                    {r.id && pending?.has(r.id) ? (
+                      <span title={pending.get(r.id)?.note}>
+                        <Resolution value={pending.get(r.id)?.resolution ?? ""} />
+                        <span className="ml-1 text-xs text-muted-foreground">(next run)</span>
+                      </span>
+                    ) : "resolution" in r ? (
+                      <Resolution value={r.resolution ?? ""} />
+                    ) : (
+                      ""
+                    )}
+                  </TableCell>
+                )}
+                {full && actions && r.id && (
+                  <TableCell className="w-0 text-right">
+                    {actions({ id: r.id, sourceId: r.sourceId ?? null, itemTitle: r.itemTitle })}
+                  </TableCell>
                 )}
               </TableRow>
             ),
