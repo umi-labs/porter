@@ -3,11 +3,13 @@
 //! a link, so it can't inject markup or `javascript:` URLs.
 
 mod analysis;
+pub(crate) mod content;
 mod extract;
 mod skipped;
 mod verify;
 
 pub use analysis::render_analysis;
+pub use content::render_content;
 pub use extract::render_extract;
 pub use skipped::{SkippedItem, collect_skipped, render_skipped};
 pub use verify::render_verify;
@@ -63,7 +65,8 @@ pub fn write_coverage(project: &Project, c: &Coverage) -> Result<()> {
 }
 
 /// Writes `reports/{analysis,extract,verify}.html` for each stage with a finished run, and
-/// `reports/skipped.{json,html}`.
+/// `reports/skipped.{json,html}`, and `reports/content.html` once a source has found something for
+/// an editor to fix.
 pub fn write_all(project: &Project) -> Result<Vec<PathBuf>> {
     let dir = project.reports_dir();
     std::fs::create_dir_all(&dir)?;
@@ -100,6 +103,18 @@ pub fn write_all(project: &Project) -> Result<Vec<PathBuf>> {
     std::fs::write(&p, render_skipped(project, &skipped))
         .with_context(|| format!("writing {}", p.display()))?;
     out.push(p);
+    let p = dir.join("content.html");
+    match render_content(project)? {
+        Some(html) => {
+            std::fs::write(&p, html).with_context(|| format!("writing {}", p.display()))?;
+            out.push(p);
+        }
+        // Everything has been fixed since: an old list would say otherwise.
+        None if p.exists() => {
+            std::fs::remove_file(&p).with_context(|| format!("removing {}", p.display()))?;
+        }
+        None => {}
+    }
     Ok(out)
 }
 

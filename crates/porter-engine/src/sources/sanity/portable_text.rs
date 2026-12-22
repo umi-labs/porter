@@ -2,6 +2,7 @@
 
 use super::shape::asset_ref;
 use crate::html::PendingIssue;
+use crate::report::content;
 use porter_model::{
     Align, Inline, IssueKind, ItemId, LinkTarget, Marks, RichText, RtBlock, Severity,
 };
@@ -54,7 +55,7 @@ pub(crate) fn pt_to_richtext(blocks: &[Value], cx: &mut PtCx) -> RichText {
                 cx.warn(
                     IssueKind::UnmappedField,
                     format!("{t} in rich text: {} left out", found.left_out.join(", ")),
-                    json!({"type": t, "fields": found.left_out}),
+                    json!({"type": t, "fields": found.left_out, "check": content::LEFT_OUT}),
                 );
             }
             continue;
@@ -62,10 +63,14 @@ pub(crate) fn pt_to_richtext(blocks: &[Value], cx: &mut PtCx) -> RichText {
         match ty {
             Some("block") => out.push(styled(item, cx)),
             Some(t) => {
+                let mut details = json!({"type": t});
+                if t.to_lowercase().contains("image") && !filled(item) {
+                    details["check"] = json!(content::IMAGE);
+                }
                 cx.warn(
                     IssueKind::ConverterMissing,
                     format!("no converter for Portable Text object type {t}"),
-                    json!({"type": t}),
+                    details,
                 );
                 // With no content, all there is to keep is Sanity's own JSON: nothing to show.
                 if filled(item) {
@@ -88,7 +93,7 @@ fn image(item: &Value, cx: &mut PtCx, out: &mut Vec<RtBlock>) {
         cx.warn(
             IssueKind::MissingMedia,
             "image has no asset reference".to_string(),
-            json!({}),
+            json!({"check": content::IMAGE}),
         );
         return;
     };
@@ -405,10 +410,14 @@ fn link_target(def: &Value, cx: &mut PtCx) -> Option<LinkTarget> {
                 .get("_type")
                 .and_then(Value::as_str)
                 .unwrap_or("unknown");
+            let mut details = json!({"type": t});
+            if t.to_lowercase().contains("link") {
+                details["check"] = json!(content::LINK);
+            }
             cx.warn(
                 IssueKind::ConverterMissing,
                 format!("no converter for annotation type {t}"),
-                json!({"type": t}),
+                details,
             );
             None
         }

@@ -514,6 +514,41 @@ async fn draft_and_published_merge_into_one_document() {
     assert_eq!(sdoc(&fx, "hb-new").status, DocStatus::Draft);
 }
 
+/// The editors' report is written with the others and drops out once nothing is left to fix.
+#[tokio::test]
+async fn content_report_lists_what_an_editor_can_fix() {
+    use porter_model::{Resolution, Severity};
+    let fx = normalised().await;
+    let path = fx.p.reports_dir().join("content.html");
+    porter_engine::report::write_all(&fx.p).unwrap();
+    let html = std::fs::read_to_string(&path).unwrap();
+    let hb1 = sdoc(&fx, "hb-1");
+    let draft = all_issues(&fx)
+        .into_iter()
+        .find(|i| i.item == Some(hb1.id) && i.details["check"] == "draft")
+        .unwrap();
+    assert_eq!(draft.severity, Severity::Warning);
+    assert!(
+        draft.details["changed"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty()),
+        "{:?}",
+        draft.details
+    );
+    let row = "<td>Beach Break</td><td>Hotel break</td>";
+    assert!(html.contains(row), "{html}");
+    for i in all_issues(&fx)
+        .iter()
+        .filter(|i| i.details.get("check").is_some())
+    {
+        fx.p.store()
+            .resolve_issue(i.id, Resolution::WontFix)
+            .unwrap();
+    }
+    porter_engine::report::write_all(&fx.p).unwrap();
+    assert!(!path.exists());
+}
+
 #[tokio::test]
 async fn dangling_strong_and_weak_references() {
     use porter_model::{FieldValue, IssueKind, Severity};
