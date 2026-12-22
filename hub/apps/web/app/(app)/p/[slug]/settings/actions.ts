@@ -126,3 +126,13 @@ export async function setSiteRepo(slug: string, _prev: unknown, f: FormData) {
     throw e;
   }
 }
+
+/** The site repo picker's GitHub lookups (staff only, server side; the token stays here). */
+export async function siteRepoLookup(slug: string, q: Parameters<typeof siteRepo.pickerLookup>[3]) {
+  try {
+    return await siteRepo.pickerLookup(getDb(), await requireUser(), slug, q);
+  } catch (e) {
+    if (e instanceof svc.HttpError) return { ok: false as const, reason: e.message };
+    throw e;
+  }
+}

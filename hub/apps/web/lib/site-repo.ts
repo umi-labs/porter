@@ -1,6 +1,7 @@
 import { project } from "@porter-hub/db";
 import { parseSiteRepo, type SiteRepo } from "@porter-hub/porter/site-repo";
 import { eq } from "drizzle-orm";
+import * as github from "./github";
 import type { Db } from "./permissions";
 import { type Actor, access, audit, HttpError, staffActor } from "./projects";
 
@@ -94,4 +95,27 @@ export async function setSiteRepo(
     .where(eq(project.id, p.id));
   await audit(db, actor, p.id, "project.site_repo", p.id, value);
   return { ...value, warning };
+}
+
+/**
+ * The picker's lookups. Staff only, like saving, and refused before GitHub is asked anything: the token can read
+ * every repo it was given, including other clients' private ones.
+ */
+export async function pickerLookup(
+  db: Db,
+  actor: Actor,
+  slug: string,
+  q: { kind: "repos" } | { kind: "branches"; repo: string } | { kind: "dirs"; repo: string; branch: string },
+  env: Env = process.env,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const staff = await staffActor(db, actor);
+  await access(db, staff, slug, "push");
+  if (q.kind === "repos") return github.listRepos(env, fetchImpl);
+  const parsed = parseSiteRepo({ repo: q.repo, branch: q.kind === "dirs" ? q.branch : null });
+  if (!parsed.ok) throw new HttpError(400, parsed.error);
+  const { repo, branch } = parsed.value;
+  if (q.kind === "branches") return github.listBranches(repo, env, fetchImpl);
+  if (!branch) throw new HttpError(400, "branch: pick a branch first");
+  return github.detectConfigDirs(repo, branch, env, fetchImpl);
 }
