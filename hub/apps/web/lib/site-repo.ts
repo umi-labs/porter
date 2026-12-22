@@ -2,7 +2,7 @@ import { project } from "@porter-hub/db";
 import { parseSiteRepo, type SiteRepo } from "@porter-hub/porter/site-repo";
 import { eq } from "drizzle-orm";
 import type { Db } from "./permissions";
-import { type Actor, access, audit, HttpError } from "./projects";
+import { type Actor, access, audit, HttpError, staffActor } from "./projects";
 
 type Env = Record<string, string | undefined>;
 
@@ -60,7 +60,11 @@ export async function checkOnGithub(
   return { branch: typeof body.default_branch === "string" ? body.default_branch : null };
 }
 
-/** Sets (or, with an empty repo, clears) the project's Payload site repo. Same permission as Setup (push). */
+/**
+ * Sets (or, with an empty repo, clears) the project's Payload site repo. Staff only: the hub's token can read
+ * every repo it was given, so a client member could otherwise probe for private repos (the GitHub check) or have
+ * a run clone one. Refused before GitHub is asked anything. Records who set it; the worker re-checks them.
+ */
 export async function setSiteRepo(
   db: Db,
   actor: Actor,
@@ -69,11 +73,13 @@ export async function setSiteRepo(
   env: Env = process.env,
   fetchImpl: typeof fetch = fetch,
 ) {
-  const { project: p } = await access(db, actor, slug, "push");
+  const staff = await staffActor(db, actor);
+  const { project: p } = await access(db, staff, slug, "push");
+  const by = { siteRepoSetBy: actor.id, siteRepoSetAt: new Date() };
   if (!input.repo.trim()) {
     await db
       .update(project)
-      .set({ siteRepo: null, siteBranch: null, siteDir: null })
+      .set({ siteRepo: null, siteBranch: null, siteDir: null, ...by })
       .where(eq(project.id, p.id));
     await audit(db, actor, p.id, "project.site_repo", p.id, { repo: null });
     return { repo: null, branch: null, dir: null, warning: undefined };
@@ -84,7 +90,7 @@ export async function setSiteRepo(
   const value = { ...parsed.value, branch };
   await db
     .update(project)
-    .set({ siteRepo: value.repo, siteBranch: value.branch, siteDir: value.dir })
+    .set({ siteRepo: value.repo, siteBranch: value.branch, siteDir: value.dir, ...by })
     .where(eq(project.id, p.id));
   await audit(db, actor, p.id, "project.site_repo", p.id, value);
   return { ...value, warning };

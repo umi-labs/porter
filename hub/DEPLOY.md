@@ -107,7 +107,8 @@ Set inside the images (don't set these yourself): `NODE_ENV=production`, `HUB_CA
 Porter reads a Payload site's collections from its source code (`[destination] config_dir`). On the hub, set
 **Settings → Payload site repo** on each project (`owner/name`, branch, source folder, default `src`). Every run
 then shallow-clones that branch beside the project and points `config_dir` at it, so the schema matches the
-deployed site; the stored `porter.toml` keeps its own value.
+deployed site; the stored `porter.toml` keeps its own value. Only staff can set it, because the token can read every repo it was
+given; the worker re-checks that whoever saved it is still staff before cloning.
 
 1. On GitHub, create a **fine-grained personal access token** (or one owned by a machine user in the
    organisation): resource owner the organisation (e.g. `umi-labs`), repository access **Only select

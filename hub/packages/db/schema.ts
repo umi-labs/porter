@@ -74,6 +74,12 @@ export const project = pgTable(
     siteBranch: text("site_branch"),
     /** Folder in the repo holding the Payload source (what config_dir points at); null = `src`. */
     siteDir: text("site_dir"),
+    /**
+     * Who saved the site repo setting, and when. Only staff may set it (the token can read every Umi repo), and
+     * the worker re-checks that this user is still staff before cloning.
+     */
+    siteRepoSetBy: text("site_repo_set_by").references(() => user.id, { onDelete: "set null" }),
+    siteRepoSetAt: timestamp("site_repo_set_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

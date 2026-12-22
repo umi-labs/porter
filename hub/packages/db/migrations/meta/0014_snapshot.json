@@ -1,5 +1,5 @@
 {
-  "id": "371cf09b-d5ec-41fa-b04d-5f38f06539ce",
+  "id": "4ca24921-aacc-4535-8f2e-44bc7e483a9e",
   "prevId": "458a88ff-e9e4-403b-a6ba-2a2c3447468d",
   "version": "7",
   "dialect": "postgresql",
@@ -447,6 +447,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "site_repo_set_by": {
+          "name": "site_repo_set_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "site_repo_set_at": {
+          "name": "site_repo_set_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -529,6 +541,19 @@
           "tableTo": "user",
           "columnsFrom": [
             "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "project_site_repo_set_by_user_id_fk": {
+          "name": "project_site_repo_set_by_user_id_fk",
+          "tableFrom": "project",
+          "tableTo": "user",
+          "columnsFrom": [
+            "site_repo_set_by"
           ],
           "columnsTo": [
             "id"

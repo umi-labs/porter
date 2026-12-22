@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import {
   auditLog,
+  isStaffUser,
   issueResolution,
   mediaObject,
   project,
@@ -422,12 +423,24 @@ export async function execute(db: Db, r: Run, s: Settings) {
     // The stored views are judged against the original porter.toml with only config_dir swapped, like the runs.
     let statusToml = originalToml;
     const [proj] = await db
-      .select({ repo: project.siteRepo, branch: project.siteBranch, dir: project.siteDir })
+      .select({
+        repo: project.siteRepo,
+        branch: project.siteBranch,
+        dir: project.siteDir,
+        setBy: project.siteRepoSetBy,
+      })
       .from(project)
       .where(eq(project.id, r.projectId));
     const needsSchema =
       r.stages[0] === "all" || r.stages.some((x) => ["schema-check", "load", "verify"].includes(x));
     if (proj?.repo) {
+      // Only staff may point runs at a repo the hub's token can read; re-checked here in case they left.
+      if (!proj.setBy || !(await isStaffUser(db, proj.setBy)))
+        return await finish(
+          "failed",
+          null,
+          "the Payload site repo was not set by current staff, so it wasn't cloned; ask a staff member to save it again in Settings",
+        );
       const site = parseSiteRepo({ repo: proj.repo, branch: proj.branch, dir: proj.dir });
       if (!site.ok) return await finish("failed", null, `Payload site repo setting: ${site.error}`);
       let sha: string;

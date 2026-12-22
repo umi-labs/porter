@@ -81,7 +81,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
   const sections: [string, string, boolean][] = [
     ["members", "Members and roles", canMembers],
     ["foundry", "Foundry site", staff],
-    ["site-repo", "Payload site repo", canPush],
+    ["site-repo", "Payload site repo", staff || canPush],
     ["shares", "Share links", true],
     ["secrets", "Run secrets", true],
   ];
@@ -152,7 +152,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
                 />
               </Block>
             )}
-            {canPush && (
+            {(staff || canPush) && (
               <Block
                 id="site-repo"
                 title="Payload site repo"
@@ -165,14 +165,32 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
                   </>
                 }
               >
-                <SiteRepoForm
-                  slug={slug}
-                  current={{
-                    repo: ctx.project.siteRepo,
-                    branch: ctx.project.siteBranch,
-                    dir: ctx.project.siteDir,
-                  }}
-                />
+                {staff ? (
+                  <SiteRepoForm
+                    slug={slug}
+                    current={{
+                      repo: ctx.project.siteRepo,
+                      branch: ctx.project.siteBranch,
+                      dir: ctx.project.siteDir,
+                    }}
+                  />
+                ) : (
+                  // The hub's token can read every repo it was given, so only staff choose which one runs clone.
+                  <p className="m-0 text-muted-foreground">
+                    {ctx.project.siteRepo ? (
+                      <>
+                        <code className="text-xs text-foreground">
+                          {ctx.project.siteRepo}
+                          {ctx.project.siteBranch ? `@${ctx.project.siteBranch}` : ""}
+                        </code>{" "}
+                        (<code className="text-xs">{ctx.project.siteDir ?? "src"}</code>).{" "}
+                      </>
+                    ) : (
+                      "Not set. "
+                    )}
+                    Only Umi staff can change it.
+                  </p>
+                )}
               </Block>
             )}
             <Block

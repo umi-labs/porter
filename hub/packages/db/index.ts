@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "./schema";
@@ -25,6 +25,16 @@ export const getDb = () => {
 
 /** The one staff org's slug (membership there = staff). */
 export const staffOrgSlug = () => process.env.STAFF_ORG_SLUG || "umi";
+
+/** Whether `userId` is a member of the staff org (the one rule for "staff", shared by web and worker). */
+export async function isStaffUser(db: ReturnType<typeof connect>["db"], userId: string) {
+  const [m] = await db
+    .select({ id: schema.member.id })
+    .from(schema.member)
+    .innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
+    .where(and(eq(schema.member.userId, userId), eq(schema.organization.slug, staffOrgSlug())));
+  return !!m;
+}
 
 /** Creates the staff org if missing (server-side only, idempotent); returns its id. */
 export async function ensureStaffOrg(db: ReturnType<typeof connect>["db"]) {

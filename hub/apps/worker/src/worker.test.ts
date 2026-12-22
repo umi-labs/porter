@@ -20,6 +20,7 @@ import {
   connect,
   issueResolution,
   mediaObject,
+  member,
   organization,
   project,
   projectVersion,
@@ -834,13 +835,27 @@ describe("Payload site repo", () => {
       encoding: "utf8",
       env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
     }).trim();
-  const setSite = (repo: string | null, branch: string | null = null, dir: string | null = null) =>
+  const setSite = (
+    repo: string | null,
+    branch: string | null = null,
+    dir: string | null = null,
+    setBy = "staffer",
+  ) =>
     conn.db
       .update(project)
-      .set({ siteRepo: repo, siteBranch: branch, siteDir: dir })
+      .set({ siteRepo: repo, siteBranch: branch, siteDir: dir, siteRepoSetBy: setBy })
       .where(eq(project.id, pid));
 
-  beforeAll(() => {
+  beforeAll(async () => {
+    // "staffer" is in the staff org (slug umi); "outsider" isn't.
+    const now = new Date();
+    for (const id of ["staffer", "outsider"])
+      await conn.db
+        .insert(user)
+        .values({ id, name: id, email: `${id}@x.test`, emailVerified: true, createdAt: now, updatedAt: now });
+    await conn.db
+      .insert(member)
+      .values({ id: "m-staffer", organizationId: "org", userId: "staffer", createdAt: now });
     const root = mkdtempSync(join(tmp, "git-"));
     gitBase = `file://${root}`;
     const work = join(root, "work");
@@ -902,6 +917,19 @@ describe("Payload site repo", () => {
     expect(c.run.error).toBe(
       "the Payload site repo umi-labs/site has no folder apps/web/src; fix the folder in Settings",
     );
+  });
+
+  test("a repo not set by current staff is never cloned", async () => {
+    await setSite("umi-labs/site", "prod", null, "outsider");
+    const seen = join(tmp, `seen-${randomUUID()}`);
+    const r = await runOn(v1, ["analyse"], {
+      bin: fakePorter(`touch "${seen}"`),
+      settings: { gitBase, githubToken: TOKEN },
+    });
+    expect(r.run.state).toBe("failed");
+    expect(r.run.error).toContain("was not set by current staff");
+    expect(existsSync(seen)).toBe(false); // porter never ran
+    expect(r.list.some((e) => e.kind === "site-repo")).toBe(false);
   });
 
   test("no setting and a laptop config_dir: a note pointing to Settings before porter runs", async () => {
