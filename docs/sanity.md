@@ -52,7 +52,7 @@ Assets are fetched four at a time, retried on network errors and 5xx, and checke
 
 - A document that exists only as a draft loads as a Payload draft.
 - A draft of a document that is also published is **not loaded**. Porter raises one `unmapped-field` warning per document ("has unpublished changes in Sanity; only the published version is loaded"), so someone can publish or discard the change in Sanity before the final run. A draft that changes nothing is an info instead.
-- Everything an editor can fix in Sanity is listed in plain words in `reports/content.html`, rewritten after every stage: drafts and what they change, empty images, links with no address, and pages missing a detail their URL needs. On the hub it is the **Content to fix** report, and a reports share link shows it to someone with no account. Issues marked handled or won't fix drop off it.
+- Everything an editor can fix in Sanity is listed in plain words in `reports/content.html`, rewritten after every stage: drafts and what they change, empty images, links with no address, and pages missing a detail their URL needs. On the hub it is the **Content to fix** report, and a **One report** share link (Settings, Share links) shows it, and nothing else, to someone with no account. Issues marked handled or won't fix drop off it.
 
 ## Form submissions
 

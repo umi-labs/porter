@@ -22,7 +22,8 @@ import { createShare } from "./actions";
 type State = { token?: string; expiresAt?: string; error?: string } | null;
 
 const SCOPES = [
-  ["report", "Reports only", "Porter’s reports. No overview, issues, URLs or raw data."],
+  ["single-report", "One report", "Only the report you pick. Best for clients."],
+  ["report", "All reports", "Every report porter wrote. No overview, issues, URLs or raw data."],
   [
     "project-readonly",
     "Read-only project",
@@ -31,7 +32,11 @@ const SCOPES = [
 ] as const;
 
 /** Creates a share link. The token is shown once, here, then only its fingerprint in the list. */
-export function ShareForm({ slug }: { slug: string }) {
+export function ShareForm({ slug, reports }: { slug: string; reports: { name: string; title: string }[] }) {
+  // The editors' list is the one made for clients.
+  const first = (reports.find((r) => r.name === "content.html") ?? reports[0])?.name;
+  const [scope, setScope] = useState<string>(first ? "single-report" : "report");
+  const scopes = SCOPES.filter(([value]) => first || value !== "single-report");
   const [state, action, pending] = useActionState<State, FormData>(createShare.bind(null, slug), null);
   const [shown, setShown] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -91,10 +96,11 @@ export function ShareForm({ slug }: { slug: string }) {
           <FieldLegend variant="label">What can they see?</FieldLegend>
           <RadioGroup
             name="scope"
-            defaultValue="report"
+            value={scope}
+            onValueChange={(v) => setScope(String(v))}
             className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2.5"
           >
-            {SCOPES.map(([value, title, sub]) => (
+            {scopes.map(([value, title, sub]) => (
               <FieldLabel key={value} htmlFor={`scope-${value}`}>
                 <Field orientation="horizontal">
                   <RadioGroupItem value={value} id={`scope-${value}`} />
@@ -108,6 +114,18 @@ export function ShareForm({ slug }: { slug: string }) {
           </RadioGroup>
         </FieldSet>
         <div className="flex flex-wrap items-end gap-3">
+          {scope === "single-report" && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="share-report">Report</Label>
+              <NativeSelect id="share-report" name="report" defaultValue={first}>
+                {reports.map((r) => (
+                  <NativeSelectOption key={r.name} value={r.name}>
+                    {r.title}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="share-days">Expires after</Label>
             <NativeSelect id="share-days" name="days" defaultValue="14">

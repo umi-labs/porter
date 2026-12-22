@@ -1,6 +1,6 @@
 import { getDb } from "@porter-hub/db";
 import { ChevronRightIcon } from "lucide-react";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { FORM_WIDTH, PageTitle } from "@/components/porter/frame";
 import { buttonVariants } from "@/components/ui/button";
 import { REPORT_INFO, reportNames, reportTitle } from "@/lib/report-data";
@@ -16,6 +16,7 @@ export default async function Shared({ params }: { params: Promise<{ token: stri
   const v = await loadShare(getDb(), token, "index");
   if (!v) notFound();
   const base = `/s/${token}`;
+  if (v.scope === "single-report") redirect(`${base}/report/${encodeURIComponent(v.report as string)}`);
   const full = shareAllows(v.scope, "overview");
   return (
     <>

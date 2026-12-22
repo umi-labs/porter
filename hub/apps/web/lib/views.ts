@@ -9,13 +9,19 @@ export async function loadProject(db: Db, actor: Actor, slug: string, action: "v
   return { project, role, snap: await latestSnapshot(db, project.id) };
 }
 
-/** A share link's view of one page, or null (render 404) if the token is bad or its scope doesn't reach `page`. */
-export async function loadShare(db: Db, token: string, page: SharePage) {
+/**
+ * A share link's view of one page, or null (render 404) if the token is bad or its scope doesn't reach `page`.
+ * `name` is the report asked for on the "report" page: a single-report link opens that one and no other.
+ */
+export async function loadShare(db: Db, token: string, page: SharePage, name?: string) {
   const link = await resolveShare(db, token);
   if (!link || !shareAllows(link.scope, page)) return null;
+  if (link.scope === "single-report" && (!link.report || (page === "report" && name !== link.report)))
+    return null;
   return {
     project: link.project,
     scope: link.scope,
+    report: link.report,
     expiresAt: link.expiresAt,
     snap: await latestSnapshot(db, link.project.id),
   };

@@ -7,37 +7,50 @@ import { type Actor, access, audit, HttpError, parse } from "./projects";
 
 export const DEFAULT_DAYS = 14;
 export const MAX_DAYS = 90;
-export const scopes = ["report", "project-readonly"] as const;
+export const scopes = ["report", "project-readonly", "single-report"] as const;
 export type Scope = (typeof scopes)[number];
 
-export const shareSchema = z.object({
-  scope: z.enum(scopes),
-  days: z.coerce.number().int().min(1).max(MAX_DAYS).default(DEFAULT_DAYS),
-});
+export const shareSchema = z
+  .object({
+    scope: z.enum(scopes),
+    /** single-report only: the file name in reports/. */
+    report: z
+      .string()
+      .max(200)
+      .regex(/^[\w-][\w.-]*\.(html|json)$/, "Pick a report")
+      .optional(),
+    days: z.coerce.number().int().min(1).max(MAX_DAYS).default(DEFAULT_DAYS),
+  })
+  .refine((s) => (s.scope === "single-report") === (s.report !== undefined), {
+    path: ["report"],
+    message: "Pick a report for a one-report link, and only for that kind",
+  });
 
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export type SharePage = "index" | "report" | "overview" | "issues" | "urls";
-/** What each scope may reach under /s/[token]. Neither scope ever reaches item data, raw/, submissions, the snapshot or media. */
+/** What each scope may reach under /s/[token]. No scope ever reaches item data, raw/, submissions, the snapshot or media. */
 const matrix: Record<Scope, readonly SharePage[]> = {
   report: ["index", "report"],
   "project-readonly": ["index", "report", "overview", "issues", "urls"],
+  // Only its own report: loadShare checks the name too.
+  "single-report": ["index", "report"],
 };
 export const shareAllows = (scope: Scope, page: SharePage) => matrix[scope].includes(page);
 
 export async function createShare(db: Db, actor: Actor, slug: string, input: unknown) {
   const { project: p } = await access(db, actor, slug, "share");
-  const { scope, days } = parse(shareSchema, input);
+  const { scope, report = null, days } = parse(shareSchema, input);
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + days * 86_400_000);
   return db.transaction(async (tx) => {
     const [row] = await tx
       .insert(shareLink)
-      .values({ projectId: p.id, tokenHash: hashToken(token), scope, expiresAt, createdBy: actor.id })
+      .values({ projectId: p.id, tokenHash: hashToken(token), scope, report, expiresAt, createdBy: actor.id })
       .returning({ id: shareLink.id });
-    await audit(tx, actor, p.id, "share.create", row.id, { scope, expiresAt });
+    await audit(tx, actor, p.id, "share.create", row.id, { scope, report, expiresAt });
     // The only time the token exists in the clear.
-    return { id: row.id, token, scope, expiresAt };
+    return { id: row.id, token, scope, report, expiresAt };
   });
 }
 
@@ -47,6 +60,7 @@ export async function listShares(db: Db, actor: Actor, slug: string) {
     .select({
       id: shareLink.id,
       scope: shareLink.scope,
+      report: shareLink.report,
       expiresAt: shareLink.expiresAt,
       revokedAt: shareLink.revokedAt,
       createdAt: shareLink.createdAt,
@@ -78,7 +92,7 @@ export async function revokeShare(db: Db, actor: Actor, slug: string, id: string
 export async function resolveShare(db: Db, token: string) {
   if (token.length > 100) return null;
   const [row] = await db
-    .select({ project, scope: shareLink.scope, expiresAt: shareLink.expiresAt })
+    .select({ project, scope: shareLink.scope, report: shareLink.report, expiresAt: shareLink.expiresAt })
     .from(shareLink)
     .innerJoin(project, eq(project.id, shareLink.projectId))
     .where(
