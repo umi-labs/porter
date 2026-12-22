@@ -11,10 +11,11 @@ import { fmtAgo, fmtDate, fmtDateTime } from "@/lib/format";
 import { foundrySites } from "@/lib/foundry-sites";
 import { roleCan } from "@/lib/permissions";
 import { access, HttpError, isStaff, listAllProjects, listInvitations, listMembers } from "@/lib/projects";
+import { reportNames, reportTitle } from "@/lib/report-data";
 import { listSecrets, neededSecrets } from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
 import { listShares } from "@/lib/shares";
-import { latestSnapshot } from "@/lib/snapshot-reader";
+import { latestSnapshot, listReports } from "@/lib/snapshot-reader";
 import { cn } from "@/lib/utils";
 import { deleteSecret, revokeShare } from "./actions";
 import { FoundryForm } from "./foundry-form";
@@ -32,6 +33,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
   let members: Awaited<ReturnType<typeof listMembers>> = [];
   let invitations: Awaited<ReturnType<typeof listInvitations>> = [];
   let shares: Awaited<ReturnType<typeof listShares>> = [];
+  let reports: { name: string; title: string }[] = [];
   let secrets: Awaited<ReturnType<typeof listSecrets>> = [];
   let needed: Awaited<ReturnType<typeof neededSecrets>> = [];
   let tomlVersion: number | null = null;
@@ -61,7 +63,13 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
         listMembers(db, user, slug),
         listInvitations(db, user, slug),
       ]);
-    if (canShare) shares = await listShares(db, user, slug);
+    if (canShare) {
+      shares = await listShares(db, user, slug);
+      const snap = await latestSnapshot(db, ctx.project.id);
+      reports = snap
+        ? reportNames(listReports(snap.dir)).map((name) => ({ name, title: reportTitle(name) }))
+        : [];
+    }
   } catch (e) {
     if (e instanceof HttpError) notFound(); // 404 and 403 look the same here
     throw e;
@@ -200,7 +208,7 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
             >
               {canShare ? (
                 <>
-                  <ShareForm slug={slug} />
+                  <ShareForm slug={slug} reports={reports} />
                   {shares.length > 0 && (
                     <>
                       <h3 className="m-0 mt-2 text-sm font-semibold">Links</h3>
@@ -220,7 +228,12 @@ export default async function Settings({ params }: { params: Promise<{ slug: str
                                   <code className={cn("text-xs", l.revokedAt && "line-through")}>
                                     {label}
                                   </code>{" "}
-                                  · {l.scope === "report" ? "Reports only" : "Read-only project"}
+                                  ·{" "}
+                                  {l.report
+                                    ? `One report: ${reportTitle(l.report)}`
+                                    : l.scope === "report"
+                                      ? "All reports"
+                                      : "Read-only project"}
                                 </span>
                                 <span className="text-xs text-muted-foreground tabular-nums">
                                   <span title={fmtDateTime(l.createdAt)}>

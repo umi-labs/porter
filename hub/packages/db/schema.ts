@@ -28,7 +28,7 @@ const updatedAt = () =>
 
 export const projectRole = pgEnum("project_role", ["owner", "developer", "viewer", "client"]);
 export const runState = pgEnum("run_state", ["queued", "running", "finished", "failed", "cancelled"]);
-export const shareScope = pgEnum("share_scope", ["report", "project-readonly"]);
+export const shareScope = pgEnum("share_scope", ["report", "project-readonly", "single-report"]);
 export const uploadState = pgEnum("upload_state", [
   "pending",
   "uploading",
@@ -273,6 +273,8 @@ export const shareLink = pgTable(
       .references(() => project.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull(),
     scope: shareScope("scope").notNull().default("report"),
+    /** The one file in reports/ a single-report link opens; null for the other scopes. */
+    report: text("report"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),

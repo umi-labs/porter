@@ -516,6 +516,32 @@ describe("share links", () => {
     for (const p of ["overview", "issues", "urls"] as const)
       expect(await loadShare(conn.db, l.token, p)).toBeNull();
   });
+  test("single-report link opens its own report and nothing else", async () => {
+    const l = await mk({ scope: "single-report", report: "content.html" });
+    expect((await loadShare(conn.db, l.token, "index"))?.report).toBe("content.html");
+    expect(await loadShare(conn.db, l.token, "report", "content.html")).not.toBeNull();
+    for (const n of ["skipped.html", "content.html/../skipped.html", "CONTENT.html", "", undefined])
+      expect(await loadShare(conn.db, l.token, "report", n)).toBeNull();
+    for (const p of ["overview", "issues", "urls"] as const)
+      expect(await loadShare(conn.db, l.token, p, "content.html")).toBeNull();
+    const list = (await (await api.listShares(req("dev"), slug)).json()) as { id: string; report: string }[];
+    expect(list.find((x) => x.id === l.id)?.report).toBe("content.html");
+    // A row that lost its report opens nothing, rather than every report.
+    await conn.db.update(shareLink).set({ report: null }).where(eq(shareLink.id, l.id));
+    expect(await loadShare(conn.db, l.token, "report", "content.html")).toBeNull();
+    expect(await loadShare(conn.db, l.token, "index")).toBeNull();
+  });
+  test("a report name goes with single-report links only, and must be a report file", async () => {
+    for (const bad of [
+      { scope: "single-report" },
+      { scope: "single-report", report: "" },
+      { scope: "single-report", report: "../project.db" },
+      { scope: "single-report", report: "raw/dump.html" },
+      { scope: "report", report: "content.html" },
+      { scope: "project-readonly", report: "content.html" },
+    ])
+      expect((await create("dev", bad)).status, JSON.stringify(bad)).toBe(400);
+  });
   test("scope matrix", () => {
     const pages = ["index", "report", "overview", "issues", "urls"] as const;
     expect(pages.map((p) => sh.shareAllows("report", p))).toEqual([true, true, false, false, false]);

@@ -64,6 +64,7 @@ export async function createShare(slug: string, _prev: unknown, f: FormData) {
   try {
     const r = await shares.createShare(getDb(), await requireUser(), slug, {
       scope: str(f, "scope"),
+      report: str(f, "scope") === "single-report" ? str(f, "report") : undefined,
       days: str(f, "days"),
     });
     done(slug);

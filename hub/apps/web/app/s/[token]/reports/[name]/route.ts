@@ -15,7 +15,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
         location: `/s/${encodeURIComponent(token)}/report/${encodeURIComponent(name)}`,
       },
     });
-  const v = await loadShare(getDb(), token, "report");
+  const v = await loadShare(getDb(), token, "report", name);
   // Same 404 for unknown, expired, revoked and a missing snapshot or report.
   if (!v?.snap) return new Response("Not found", { status: 404, headers: SHARE_HEADERS });
   const table = new URL(req.url).searchParams.get("table");
