@@ -175,6 +175,10 @@ export const REPORT_INFO: Record<string, { title: string; about: string }> = {
     title: "Verify",
     about: "Whether everything loaded is on the new site, and whether old URLs still work.",
   },
+  "content.html": {
+    title: "Content to fix",
+    about: "Drafts, empty images, empty links and pages with no web address to sort out in the old CMS.",
+  },
   "skipped.html": {
     title: "Skipped and won’t fix",
     about: "Everything the migration leaves out, and why.",

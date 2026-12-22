@@ -3,6 +3,7 @@
 use super::portable_text::{PtCx, images_in, pt_to_richtext};
 use super::shape::{Shape, asset_ref, shape};
 use crate::html::PendingIssue;
+use crate::report::content;
 use indexmap::IndexMap;
 use porter_model::{Block, BlockKind, FieldValue, IssueKind, ItemId, Original, Severity};
 use serde_json::{Map, Value, json};
@@ -90,7 +91,12 @@ impl Cx<'_> {
     fn media(&mut self, v: &Value) -> FieldValue {
         let Some(aref) = asset_ref(v) else {
             let msg = format!("{} has an image or file with no asset", self.label);
-            self.issue(IssueKind::MissingMedia, Severity::Warning, msg, json!({}));
+            self.issue(
+                IssueKind::MissingMedia,
+                Severity::Warning,
+                msg,
+                json!({"check": content::IMAGE}),
+            );
             return FieldValue::Null;
         };
         self.record_use(aref, v);
