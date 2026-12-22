@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
@@ -40,7 +40,7 @@ import {
   uploadRefs,
   withConfigDir,
 } from "@porter-hub/porter";
-import { deleteObject, getStream, keys, putFile } from "@porter-hub/storage/s3";
+import { deleteObject, getStream, keys, patient, putFile } from "@porter-hub/storage/s3";
 import { extractTarZst, packTarZst } from "@porter-hub/storage/tar";
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { type Db, HEARTBEAT_MS, heartbeat, LEASE_MS, notify, type Run } from "./claim";
@@ -64,7 +64,7 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Final = { state: "finished" | "failed" | "cancelled"; exitCode: number | null; error: string | null };
 
 const HASH = /^[0-9a-f]{64}$/;
-const MEDIA_CONCURRENCY = 8;
+const MEDIA_CONCURRENCY = 4;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const maxResultBytes = () => Number(process.env.HUB_SNAPSHOT_MAX_BYTES) || 2 * 1024 ** 3;
 const WP_DB_NOTE = "wp-db connector skipped on the hub; run it locally and push";
@@ -360,8 +360,16 @@ export async function execute(db: Db, r: Run, s: Settings) {
       ? await db.select().from(projectVersion).where(eq(projectVersion.id, r.baseVersionId))
       : [];
     if (!base) return await finish("failed", null, "the base version no longer exists");
-    const hash = createHash("sha256");
-    await extractTarZst(await getStream(base.snapshotKey), dir, undefined, hash);
+    const stop = () => lost;
+    const hash = await patient(
+      async () => {
+        const h = createHash("sha256");
+        await rm(dir, { recursive: true, force: true });
+        await extractTarZst(await getStream(base.snapshotKey), dir, undefined, h);
+        return h;
+      },
+      { stop },
+    );
     if (base.snapshotSha256 && hash.digest("hex") !== base.snapshotSha256)
       return await finish("failed", null, "the base snapshot does not match its checksum");
     const originalToml = await readFile(join(dir, "porter.toml")).catch(() => null);
@@ -383,17 +391,38 @@ export async function execute(db: Db, r: Run, s: Settings) {
       if (u?.state !== "ready")
         return await finish("failed", null, `${ref.path} is not a finished upload on this project any more`);
       await mkdir(join(dir, "uploads", ref.id), { recursive: true });
-      await pipeline(await getStream(u.objectKey), createWriteStream(join(dir, ref.path)));
+      await patient(
+        async () =>
+          pipeline(await getStream(u.objectKey), createWriteStream(join(dir, ref.path), { flush: true })),
+        { stop },
+      );
     }
 
+    // Only a real load reads the media's bytes (to upload them). Every other stage just looks at which files exist
+    // and how big they are, so it gets empty placeholders of the right size: copying a project's whole media library
+    // for each run swamped the server's disk until storage itself went offline.
+    const needsMedia = r.apply && r.stages.some((x) => x === "all" || x === "load");
     const media = await db
-      .select({ sha256: versionMedia.sha256 })
+      .select({ sha256: versionMedia.sha256, size: mediaObject.size })
       .from(versionMedia)
+      .innerJoin(
+        mediaObject,
+        and(eq(mediaObject.projectId, versionMedia.projectId), eq(mediaObject.sha256, versionMedia.sha256)),
+      )
       .where(eq(versionMedia.versionId, base.id));
-    await mapLimit(media, MEDIA_CONCURRENCY, async ({ sha256 }) => {
+    await mapLimit(media, MEDIA_CONCURRENCY, async ({ sha256, size }) => {
       const out = mediaPath(dir, sha256);
       await mkdir(join(out, ".."), { recursive: true });
-      await pipeline(await getStream(keys.media(r.projectId, sha256)), createWriteStream(out));
+      if (!needsMedia) {
+        await writeFile(out, "");
+        return truncate(out, size); // sparse: takes no disk space
+      }
+      // flush: each file reaches the disk before the next starts, so writes don't pile up and stall storage.
+      await patient(
+        async () =>
+          pipeline(await getStream(keys.media(r.projectId, sha256)), createWriteStream(out, { flush: true })),
+        { stop },
+      );
     });
 
     const secrets = await db.select().from(runSecret).where(eq(runSecret.projectId, r.projectId));
@@ -650,7 +679,7 @@ async function commitResult(
         return;
       }
       const { size } = await stat(path);
-      await putFile(keys.media(r.projectId, h), path, h, size);
+      await patient(() => putFile(keys.media(r.projectId, h), path, h, size));
       fresh.push({ sha256: h, size });
     },
   );
@@ -662,7 +691,7 @@ async function commitResult(
   const snapshotSha256 = await sha256File(out);
   const { size } = await stat(out);
   const snapshotKey = keys.snapshot(r.projectId, r.id);
-  await putFile(snapshotKey, out, snapshotSha256, size);
+  await patient(() => putFile(snapshotKey, out, snapshotSha256, size));
 
   const quiet = { env, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 };
   const porterVersion = await execFileP(bin, ["--version"], quiet).then(
