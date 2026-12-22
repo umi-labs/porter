@@ -13,6 +13,7 @@ use porter_model::Severity;
 
 use crate::theme::{ROW_TABLE, Tokens, radius, space, text, tokens};
 use crate::ui::chip::{ChipState, Look, glyph, stage_look};
+use crate::ui::focus::tabbable;
 use crate::ui::path_label::{cut_end, fitted};
 use crate::vm::words::{num, plain};
 
@@ -80,10 +81,12 @@ pub fn row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> 
         .overflow_hidden()
 }
 
-/// A row that does something when clicked.
+/// A row that does something when clicked, or when Enter is pressed on it.
 pub fn clickable(row: Stateful<Div>, cx: &App) -> Stateful<Div> {
     let hover = tokens(cx).hover;
-    row.cursor_pointer().hover(move |d| d.bg(hover))
+    tabbable(row, cx)
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
 }
 
 /// Text that is cut at the end when it does not fit; the whole text is the tooltip.
@@ -176,6 +179,7 @@ pub fn toggle(
         .children(level.map(|l| mark(l, cx)))
         .child(label.into())
         .children(count.map(|c| div().text_color(t.muted).child(c)))
+        .map(|d| tabbable(d, cx))
 }
 
 /// A line of a list on the left of a screen: what it is, then anything about it.
@@ -200,6 +204,7 @@ pub fn list_row(
         .when(on, |d| d.bg(t.panel).font_weight(FontWeight::MEDIUM))
         .when(!on, |d| d.hover(|d| d.bg(t.hover)))
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
+        .map(|d| tabbable(d, cx))
 }
 
 /// The heading of a part of a screen.

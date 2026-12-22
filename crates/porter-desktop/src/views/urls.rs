@@ -8,9 +8,10 @@ use gpui_component::{h_flex, v_flex};
 use porter_engine::session::RouteFilter;
 
 use crate::project_window::ProjectWindow;
-use crate::theme::space;
+use crate::theme::{space, tokens};
 use crate::ui::buttons::{Kind, button};
 use crate::ui::chip::Chip;
+use crate::ui::focus::ring;
 use crate::ui::path_label::PathLabel;
 use crate::ui::table::{self, Col, sized, toggle};
 use crate::vm::urls::Flag;
@@ -84,19 +85,22 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
         }
         b.into_any_element()
     } else {
-        uniform_list(
+        let n = w.urls.len();
+        let list = uniform_list(
             "urls-table",
-            w.urls.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+            n,
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                 if let Some(last) = range.end.checked_sub(1) {
                     this.urls_pump(last);
                 }
                 range
                     .filter_map(|i| {
                         let r = this.urls.row(i)?;
+                        let here = this.navs.urls.on(i, n, window);
                         let (state, word) = Flag::chip(r.flag);
                         Some(
                             table::row(("url-row", i), false, cx)
+                                .when(here, |d| d.child(ring(tokens(cx).accent, |_, _| true)))
                                 .child(sized(
                                     div().child(PathLabel::new(("url-old", i), r.old.clone())),
                                     Col::Flex,
@@ -128,8 +132,11 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
             }),
         )
         // Its parent is a plain block, where flex_1 gives the list no height and no rows.
-        .size_full()
-        .into_any_element()
+        .size_full();
+        w.navs
+            .urls
+            .wrap(list, n, 1, |w| &mut w.navs.urls, |_, _, _, _| {}, cx)
+            .into_any_element()
     };
     v_flex()
         .size_full()

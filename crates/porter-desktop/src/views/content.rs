@@ -11,6 +11,7 @@ use porter_model::{Resolution, Severity};
 use super::overview::error;
 use crate::project_window::ProjectWindow;
 use crate::theme::{ROW_TABLE, radius, space, tabular, text, tokens};
+use crate::ui::focus::ring;
 use crate::ui::icons::icon;
 use crate::ui::path_label::PathLabel;
 use crate::ui::table::{self, Col, heading, muted, pair};
@@ -60,14 +61,21 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
     let tree = uniform_list(
         "content-tree",
         n,
-        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+        cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
             let rows = this.content.rows();
             range
-                .filter_map(|i| Some(tree_row(i, rows.get(i)?.clone(), cx)))
+                .filter_map(|i| {
+                    let here = this.navs.content.on(i, n, window);
+                    Some(tree_row(i, rows.get(i)?.clone(), here, cx))
+                })
                 .collect::<Vec<_>>()
         }),
     )
     .size_full();
+    let tree = w
+        .navs
+        .content
+        .wrap(tree, n, 1, |w| &mut w.navs.content, tree_key, cx);
     h_flex()
         .size_full()
         .child(
@@ -102,7 +110,39 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> impl IntoEl
         )
 }
 
-fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyElement {
+/// Right opens a row and Left closes it, or goes up to what holds it. Enter does what a
+/// click does.
+fn tree_key(w: &mut ProjectWindow, i: usize, key: &str, cx: &mut Context<ProjectWindow>) {
+    let rows = w.content.rows();
+    let Some(row) = rows.get(i) else { return };
+    let (node, open, holds) = match &row.kind {
+        RowKind::Type { name, expanded, .. } => (NodeKey::Type(name.clone()), *expanded, true),
+        RowKind::Doc { node, expanded, .. } => {
+            (NodeKey::Doc(node.id), *expanded, node.has_children)
+        }
+        RowKind::More { parent, .. } => {
+            return match key {
+                "enter" | "space" => w.content_more(parent.clone(), cx),
+                _ => {}
+            };
+        }
+        _ => return,
+    };
+    match (key, &row.kind) {
+        ("right", _) if holds && !open => w.content_toggle(node, cx),
+        ("left", _) if open => w.content_toggle(node, cx),
+        ("left", _) => {
+            if let Some(up) = rows[..i].iter().rposition(|r| r.depth < row.depth) {
+                w.navs.content.go(up, 1);
+            }
+        }
+        ("right", _) => {}
+        (_, RowKind::Doc { node, .. }) => w.content_select(node.id, cx),
+        _ => w.content_toggle(node, cx),
+    }
+}
+
+fn tree_row(i: usize, row: Row, here: bool, cx: &mut Context<ProjectWindow>) -> gpui::AnyElement {
     let t = tokens(cx);
     let base = h_flex()
         .id(("content-row", i))
@@ -118,7 +158,8 @@ fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyEle
         .text_size(text::DENSE)
         .text_color(t.text)
         .whitespace_nowrap()
-        .overflow_hidden();
+        .overflow_hidden()
+        .when(here, |d| d.child(ring(t.accent, |_, _| true)));
     let arrow = |open: bool| {
         icon(
             if open {
@@ -147,7 +188,10 @@ fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyEle
                         .text_color(t.muted)
                         .child(num(count)),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.content_toggle(key.clone(), cx)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.navs.content.at = i;
+                    this.content_toggle(key.clone(), cx)
+                }))
                 .into_any_element()
         }
         RowKind::Doc {
@@ -195,7 +239,10 @@ fn tree_row(i: usize, row: Row, cx: &mut Context<ProjectWindow>) -> gpui::AnyEle
                         .flex_none()
                         .child(PathLabel::new(("content-path", i), node.path)),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.content_select(id, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.navs.content.at = i;
+                    this.content_select(id, cx)
+                }))
                 .into_any_element()
         }
         RowKind::More {

@@ -18,6 +18,7 @@ fn main() {
         .with_assets(ui::icons::Assets)
         .run(|cx| {
             gpui_component::init(cx);
+            ui::focus::init(cx);
             theme::load_fonts(cx);
             theme::sync(None, cx);
             cx.on_window_closed(|cx| {

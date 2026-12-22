@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use gpui::{
     AppContext, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, div, hsla, px,
+    Subscription, Task, Window, div, hsla, prelude::FluentBuilder, px,
 };
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState, Paste};
@@ -26,6 +26,7 @@ use crate::theme::{radius, space, text, tokens};
 use crate::thumbs::{Cache, Thumb};
 use crate::ui::buttons::{Kind, button, enabled};
 use crate::ui::chip::{glyph, stage_look};
+use crate::ui::focus::{self, Area, Nav, modal, tabbable};
 use crate::ui::icons::icon;
 use crate::ui::path_label::{cut_end, fitted};
 use crate::ui::table;
@@ -45,6 +46,28 @@ use crate::vm::words::{brand, count, num};
 
 /// How often the window drains engine events: at most 20 redraws a second.
 const POLL: Duration = Duration::from_millis(50);
+
+/// The parts of the screens that scroll.
+#[derive(Default)]
+pub(crate) struct Areas {
+    pub overview: Area,
+    pub destination: Area,
+    pub mapping: Area,
+    pub types: Area,
+    pub problems: Area,
+    pub kinds: Area,
+}
+
+type NavOf = fn(&mut ProjectWindow) -> &mut Nav;
+
+/// The long lists.
+pub(crate) struct Navs {
+    pub issues: Nav,
+    pub content: Nav,
+    pub media: Nav,
+    pub urls: Nav,
+    pub history: Nav,
+}
 
 pub struct ProjectWindow {
     pub(crate) bridge: Bridge,
@@ -78,7 +101,8 @@ pub struct ProjectWindow {
     pub(crate) mapping_counts: Option<(usize, usize)>,
     /// The window is too narrow for every column.
     pub(crate) narrow: bool,
-    pub(crate) mapping_scroll: gpui::ScrollHandle,
+    pub(crate) areas: Areas,
+    pub(crate) navs: Navs,
     /// A jump has yet to scroll to the row it opened.
     pub(crate) mapping_reveal: std::rc::Rc<std::cell::Cell<bool>>,
     /// Collections whose schema notes are shown in full.
@@ -91,6 +115,9 @@ pub struct ProjectWindow {
     apply_input: Entity<InputState>,
     /// Cancel takes focus when the sheet opens; Enter there cancels, never applies.
     apply_cancel: FocusHandle,
+    /// The sheet that covers the window, so Tab stays in it.
+    modal: FocusHandle,
+    home: FocusHandle,
     _subs: Vec<Subscription>,
     /// Closing: the run was cancelled and the window goes once it has stopped.
     closing: bool,
@@ -115,6 +142,13 @@ impl ProjectWindow {
         let mapping_inputs = views::mapping::Inputs::new(window, cx);
         let issues_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search issues"));
         let resolve_note = cx.new(|cx| InputState::new(window, cx).placeholder("Note"));
+        let navs = Navs {
+            issues: Nav::new(cx),
+            content: Nav::new(cx),
+            media: Nav::new(cx),
+            urls: Nav::new(cx),
+            history: Nav::new(cx),
+        };
         // Redraw on typing so the Apply button follows the box. Enter does nothing:
         // applying always takes a click.
         let subs = vec![
@@ -129,6 +163,15 @@ impl ProjectWindow {
                 }
             }),
         ];
+        // Arriving in a list shows the row the keyboard is on, wherever it was scrolled to.
+        let lists: [(NavOf, usize); 5] = [
+            (|w| &mut w.navs.issues, 1),
+            (|w| &mut w.navs.content, 1),
+            (|w| &mut w.navs.media, views::media::COLS),
+            (|w| &mut w.navs.urls, 1),
+            (|w| &mut w.navs.history, 1),
+        ];
+        let (home, lost) = focus::home(window, cx);
         let mut this = ProjectWindow {
             bridge,
             section: Section::default(),
@@ -152,7 +195,8 @@ impl ProjectWindow {
             mapping_pick: None,
             mapping_counts: None,
             narrow: false,
-            mapping_scroll: Default::default(),
+            areas: Default::default(),
+            navs,
             mapping_reveal: Default::default(),
             dest_open: Default::default(),
             thumbs: Arc::default(),
@@ -160,13 +204,25 @@ impl ProjectWindow {
             kinds: None,
             apply: None,
             apply_input,
-            apply_cancel: cx.focus_handle(),
+            apply_cancel: cx.focus_handle().tab_stop(true),
+            modal: cx.focus_handle(),
+            home,
             _subs: subs,
             closing: false,
             close_prompt: false,
             _close_timeout: None,
             _poll: poll(rx, window, cx),
         };
+        this._subs.push(lost);
+        for (nav, cols) in lists {
+            let focus = nav(&mut this).focus.clone();
+            this._subs
+                .push(cx.on_focus(&focus, window, move |this, _, cx| {
+                    let nav = nav(this);
+                    nav.go(nav.at, cols);
+                    cx.notify();
+                }));
+        }
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |this, cx| this.request_close(false, window, cx))
@@ -671,7 +727,10 @@ impl ProjectWindow {
     ) -> bool {
         match self.pipeline.close_step(confirmed, self.closing) {
             CloseStep::Close => return true,
-            CloseStep::ConfirmApply => self.close_prompt = true,
+            CloseStep::ConfirmApply => {
+                self.close_prompt = true;
+                window.focus(&self.modal);
+            }
             CloseStep::CancelAndWait => {
                 self.close_prompt = false;
                 self.closing = true;
@@ -750,7 +809,7 @@ impl ProjectWindow {
         } else {
             return None;
         };
-        Some(overlay(card).into_any_element())
+        Some(modal(overlay(card), &self.modal).into_any_element())
     }
 
     fn close_apply(&mut self, cx: &mut Context<Self>) {
@@ -802,6 +861,7 @@ impl ProjectWindow {
                     &t,
                 ))
                 .child(div().min_w_0().truncate().child(v.title.clone()))
+                .map(|d| tabbable(d, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.select(Section::Overview, cx)))
         });
         let next = v
@@ -1047,7 +1107,6 @@ impl ProjectWindow {
         };
         let cancel = button("apply-cancel", Kind::Secondary, "Cancel", cx)
             .track_focus(&self.apply_cancel)
-            .focus(|s| s.border_color(t.accent))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 if matches!(e.keystroke.key.as_str(), "enter" | "space") {
                     this.close_apply(cx);
@@ -1108,7 +1167,7 @@ impl ProjectWindow {
                     )
                     .child(h_flex().gap_2().child(cancel).child(apply)),
             );
-        overlay(card)
+        modal(overlay(card), &self.modal)
     }
 }
 
@@ -1196,13 +1255,16 @@ impl Render for ProjectWindow {
             View::Destination => views::destination::render(self, cx).into_any_element(),
             View::Runs => views::runs::render(self, cx).into_any_element(),
         };
+        let closing = self.close_overlay(cx);
+        // One at a time: they share the focus that keeps Tab inside.
         let sheet = self
             .apply
             .as_ref()
+            .filter(|_| closing.is_none())
             .map(|s| self.apply_sheet(s, cx).into_any_element());
-        let closing = self.close_overlay(cx);
         let t = tokens(cx);
         v_flex()
+            .track_focus(&self.home)
             .relative()
             .size_full()
             .bg(t.bg)

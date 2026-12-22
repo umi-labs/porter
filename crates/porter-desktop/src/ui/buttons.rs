@@ -2,10 +2,9 @@
 //! dashed ghost with a lock.
 
 use gpui::prelude::*;
-use gpui::{
-    App, ElementId, FontWeight, MouseButton, ParentElement, SharedString, Stateful, Styled, div, px,
-};
+use gpui::{App, ElementId, FontWeight, ParentElement, SharedString, Stateful, Styled, div, px};
 
+use super::focus::tabbable_in;
 use super::icons::icon;
 use crate::theme::{radius, text, tokens};
 
@@ -32,6 +31,11 @@ pub fn button(
     cx: &App,
 ) -> Stateful<gpui::Div> {
     let t = tokens(cx);
+    // The accent does not show on a filled button.
+    let ring = match kind {
+        Kind::Primary | Kind::Danger => t.text,
+        _ => t.accent,
+    };
     let base = div()
         .id(id)
         .flex()
@@ -45,19 +49,15 @@ pub fn button(
         .text_size(text::BODY)
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .whitespace_nowrap()
-        // Reached with Tab, but a click does not leave a focus ring behind.
-        .tab_index(0)
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+        .whitespace_nowrap();
     let label = label.into();
-    match kind {
+    let button = match kind {
         Kind::Primary => base
             .border_color(t.accent)
             .bg(t.accent)
             .text_color(t.on_accent)
             .hover(|s| s.opacity(0.9))
             .active(|s| s.opacity(0.8))
-            .focus(|s| s.border_color(t.text))
             .child(label),
         Kind::Secondary => base
             .border_color(t.border_strong)
@@ -65,7 +65,6 @@ pub fn button(
             .text_color(t.text)
             .hover(|s| s.bg(t.hover))
             .active(|s| s.bg(t.border))
-            .focus(|s| s.border_color(t.accent))
             .child(label),
         Kind::Ghost => base
             .h(px(26.))
@@ -75,7 +74,6 @@ pub fn button(
             .text_color(t.text)
             .hover(|s| s.bg(t.hover))
             .active(|s| s.bg(t.border))
-            .focus(|s| s.border_color(t.accent))
             .child(label),
         Kind::Danger => base
             .border_color(t.err_solid)
@@ -83,17 +81,16 @@ pub fn button(
             .text_color(t.on_err)
             .hover(|s| s.opacity(0.9))
             .active(|s| s.opacity(0.8))
-            .focus(|s| s.border_color(t.text))
             .child(label),
         Kind::ApplyGhost => base
             .border_dashed()
             .border_color(t.border_strong)
             .text_color(t.muted)
             .hover(|s| s.bg(t.hover))
-            .focus(|s| s.border_color(t.accent))
             .child(icon("lock", 13., t.muted))
             .child(label),
-    }
+    };
+    tabbable_in(button, ring)
 }
 
 /// `b` with `f` on click, or dimmed and dead when `on` is false.

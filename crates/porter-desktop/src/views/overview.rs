@@ -13,6 +13,7 @@ use crate::project_window::{ProjectWindow, dry};
 use crate::theme::{radius, space, text, tokens};
 use crate::ui::buttons::{Kind, button, enabled};
 use crate::ui::chip::{Chip, ChipState, Look, STALE_OPACITY, Tone, glyph, stage_look};
+use crate::ui::focus::tabbable;
 use crate::ui::icons::icon;
 use crate::ui::table::{self, Col, heading, muted};
 use crate::vm::nav::{Link, kind_from_name};
@@ -34,10 +35,10 @@ pub fn render(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyEl
             .child(table::loading("Reading the project\u{2026}", cx))
             .into_any_element();
     };
-    v_flex()
-        .id("overview")
+    w.areas
+        .overview
+        .wrap("overview", v_flex())
         .size_full()
-        .overflow_y_scroll()
         .p(space::S6)
         .gap(space::S8)
         .child(banner(&v, cx))
@@ -108,6 +109,7 @@ fn banner(v: &Verdict, cx: &mut Context<ProjectWindow>) -> impl IntoElement {
                 .underline()
                 .cursor_pointer()
                 .hover(|d| d.text_color(t.accent))
+                .map(|d| tabbable(d, cx))
                 .on_click(cx.listener(move |this, _, window, cx| this.go(l, window, cx))),
             None => line,
         }
@@ -215,6 +217,7 @@ fn pipeline(w: &ProjectWindow, v: &Verdict, cx: &mut Context<ProjectWindow>) -> 
                         .text_color(t.muted)
                         .child(short_state(r)),
                 )
+                .map(|d| tabbable(d, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.stage_pick = Some(stage);
                     cx.notify();
@@ -513,7 +516,8 @@ fn issues(w: &ProjectWindow, cx: &mut Context<ProjectWindow>) -> gpui::AnyElemen
             .enumerate()
             .map(|(k, ((sev, n), (_, col)))| {
                 table::sized(div().id(("kind-n", i * 3 + k)), col).when(n > 0, |d| {
-                    d.child(table::level_count(sev, n, cx))
+                    tabbable(d, cx)
+                        .child(table::level_count(sev, n, cx))
                         .hover(|d| d.underline())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
