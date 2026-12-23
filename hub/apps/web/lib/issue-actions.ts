@@ -17,7 +17,10 @@ const text = (max: number, what: string) =>
     .refine((v) => !v.includes("\0"), "must not contain NUL");
 
 const schemas = {
-  skip: z.object({ sourceId: text(2000, "the source id"), reason: text(1000, "a reason") }),
+  skip: z.object({
+    sourceIds: z.array(text(2000, "the source id")).min(1, "choose at least one item").max(500),
+    reason: text(1000, "a reason"),
+  }),
   unskip: z.object({ sourceId: text(2000, "the source id") }),
   resolve: z.object({
     issueId: z.uuid(),
@@ -28,16 +31,23 @@ const schemas = {
 };
 
 /**
- * Adds a `[[skip]]` entry for an item (by the source's own id) to porter.toml, as a new version, through the same
+ * Adds a `[[skip]]` entry per item (by the source's own id) to porter.toml, as one new version, through the same
  * path as Setup and the raw editor: same permission (push), refused while a run is active, comments kept.
  */
-export async function skipItem(db: Db, actor: Actor, slug: string, input: unknown) {
+export async function skipItems(db: Db, actor: Actor, slug: string, input: unknown) {
   const { project: p } = await access(db, actor, slug, "push");
   const s = parse(schemas.skip, input);
-  return commitToml(db, actor, p, (prev) => edited(prev, (t) => addSkip(t, s.sourceId, s.reason)), {
-    message: `skipped ${s.sourceId} on the hub`,
-    detail: { skip: s.sourceId },
-  });
+  const ids = [...new Set(s.sourceIds)];
+  return commitToml(
+    db,
+    actor,
+    p,
+    (prev) => edited(prev, (t) => ids.reduce((acc, id) => addSkip(acc, id, s.reason), t)),
+    {
+      message: `skipped ${ids.length === 1 ? ids[0] : `${ids.length} items`} on the hub`,
+      detail: { skip: ids },
+    },
+  );
 }
 
 /** Removes an item's `[[skip]]` entry from porter.toml, as a new version. */

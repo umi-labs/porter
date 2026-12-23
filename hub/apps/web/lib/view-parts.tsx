@@ -5,6 +5,7 @@ import Link from "next/link";
 import { forbidden, notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { Banner, type Tone } from "@/components/porter/banner";
+import { BulkSkip, BulkSkipBar, type SkipAction, SkipAllBox, SkipBox } from "@/components/porter/bulk-skip";
 import { Chip, type State } from "@/components/porter/chip";
 import { CopyCommand } from "@/components/porter/copy-command";
 import { FilterBar, type FilterField } from "@/components/porter/filter-bar";
@@ -918,6 +919,7 @@ export function IssuesView({
   view,
   pending,
   skipped,
+  bulkSkip,
   actions,
 }: {
   snap: Snapshot;
@@ -931,6 +933,8 @@ export function IssuesView({
   pending?: Map<string, { resolution: string; note: string }>;
   /** Source ids in porter.toml's skip list: their open issues go with the next run. */
   skipped?: Set<string>;
+  /** Saves one reason for every ticked row of the flat list (staff who can edit). */
+  bulkSkip?: SkipAction;
   /** Per-row actions (staff who can edit). */
   actions?: (row: { id: string; sourceId: string | null; itemTitle: string | null }) => ReactNode;
 }) {
@@ -1127,7 +1131,13 @@ export function IssuesView({
   }
 
   const byKind = filter.group === "kind";
+  // One entry per item that can still be skipped: several issues can be about the same item.
+  const skippable = new Map<string, string>();
+  if (full && bulkSkip)
+    for (const r of p.rows)
+      if (r.sourceId && !skipped?.has(r.sourceId)) skippable.set(r.sourceId, r.itemTitle ?? r.sourceId);
   const cols = [
+    ...(full && bulkSkip ? [{ key: "select", label: <SkipAllBox />, w: "w-12" }] : []),
     { key: "severity", label: "Severity", w: "w-28" },
     ...(byKind ? [] : [{ key: "kind", label: "Kind", w: "w-44" }]),
     ...(full ? [{ key: "message", label: "Message", w: "" }] : []),
@@ -1145,7 +1155,7 @@ export function IssuesView({
   const groups = { kind: p.kinds, severity: p.severities, stage: p.stages };
   const groupName = (g: string) =>
     filter.group === "kind" ? kindLabel(g) : filter.group === "stage" ? stageLabel(g) : sevLook(g).word;
-  return (
+  const card = (
     <TableCard
       toolbar={
         <FilterBar
@@ -1161,12 +1171,15 @@ export function IssuesView({
         />
       }
       head={
-        <span>
-          <b className="font-semibold text-foreground">{fmtNum(p.total)}</b> {what}
-          {p.total === 1 ? "" : "s"}
-          {p.pages > 1 &&
-            ` · ${fmtNum((p.page - 1) * 100 + 1)}–${fmtNum(Math.min(p.page * 100, p.total))} shown`}
-        </span>
+        <>
+          <span>
+            <b className="font-semibold text-foreground">{fmtNum(p.total)}</b> {what}
+            {p.total === 1 ? "" : "s"}
+            {p.pages > 1 &&
+              ` · ${fmtNum((p.page - 1) * 100 + 1)}–${fmtNum(Math.min(p.page * 100, p.total))} shown`}
+          </span>
+          {full && bulkSkip && <BulkSkipBar action={bulkSkip} />}
+        </>
       }
       footer={p.pages > 1 && <Pager base={base} p={p} params={params} />}
     >
@@ -1193,6 +1206,13 @@ export function IssuesView({
               (g) => groupLabel(groupName(g), filter.group ? countOf(groups[filter.group], g) : undefined),
               (r, i) => (
                 <tr key={i}>
+                  {full && bulkSkip && (
+                    <td data-hide={!skippable.has(r.sourceId ?? "") || undefined}>
+                      {r.sourceId && skippable.has(r.sourceId) && (
+                        <SkipBox id={r.sourceId} title={skippable.get(r.sourceId) as string} />
+                      )}
+                    </td>
+                  )}
                   <td>
                     <SeverityTag severity={r.severity} />
                   </td>
@@ -1232,6 +1252,8 @@ export function IssuesView({
       )}
     </TableCard>
   );
+  if (!full || !bulkSkip) return card;
+  return <BulkSkip items={[...skippable].map(([id, title]) => ({ id, title }))}>{card}</BulkSkip>;
 }
 
 const STATUS_LABEL: Record<string, string> = {
