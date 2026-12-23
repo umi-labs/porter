@@ -44,6 +44,8 @@ identifier = "uk.co.umidigital.porter"
 formats = ["app", "dmg"]
 binaries = [{ path = "porter-desktop", main = true }]
 out-dir = "../../target/packager"
+# Drawn from assets/app-icon/icon.svg (sips to PNGs, then iconutil).
+icons = ["assets/app-icon/Porter.icns"]
 
 [package.metadata.packager.macos]
 minimum-system-version = "11.0"

@@ -101,7 +101,15 @@ impl Launcher {
                     }
                 }
                 Err(e) => {
-                    let msg = SharedString::from(format!("{e:#}"));
+                    let msg = SharedString::from(if path.join("porter.toml").exists() {
+                        format!("{e:#}")
+                    } else {
+                        format!(
+                            "There is no porter.toml in {}. Open the folder that holds it: \
+                             the Porter project, not the website's code.",
+                            path.display()
+                        )
+                    });
                     window.open_dialog(cx, move |dialog, _, _| {
                         dialog
                             .title("Could not open project")
