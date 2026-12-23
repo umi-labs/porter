@@ -68,6 +68,7 @@ export default async function Issues({
           full
           view={sp.view === "all" ? "all" : "groups"}
           pending={pending}
+          skipped={skipped}
           actions={
             canEdit
               ? (r) => (

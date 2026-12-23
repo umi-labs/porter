@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ import {
 import { runMigrations } from "@porter-hub/db/migrate";
 import { freshDb } from "@porter-hub/db/test-helper";
 import { decryptSecret } from "@porter-hub/porter/secrets";
-import { packTarZst } from "@porter-hub/storage/tar";
+import { extractTarZst, packTarZst } from "@porter-hub/storage/tar";
 import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { HttpError } from "./projects";
@@ -26,7 +26,7 @@ import { cancelRun, createRun } from "./runs";
 import { neededSecrets } from "./secrets";
 import { getSetup, saveRawToml, saveSetup } from "./setup";
 import { versionDir } from "./snapshot-reader";
-import { keys, putFile } from "./storage";
+import { getStream, keys, putFile } from "./storage";
 
 process.env.HUB_SECRET_KEY = randomBytes(32).toString("base64");
 
@@ -162,6 +162,8 @@ describe("setup on the hub", () => {
       `[project]\nname = "Acme"\n[source]\nadapter = "wordpress"\n[mapping.types.post]\ncollection = "posts"\n`,
     );
     writeFileSync(join(dir, "project.db"), "not really sqlite");
+    mkdirSync(join(dir, "raw/pages"), { recursive: true });
+    writeFileSync(join(dir, "raw/pages/1.json"), "{}");
     const out = join(tmp, "pushed.tar.zst");
     await packTarZst(dir, out);
     const key = keys.snapshot(pid, randomUUID());
@@ -195,6 +197,12 @@ describe("setup on the hub", () => {
     expect(toml).toContain('kind = "sanity-api"');
     expect(toml).not.toContain("sk-secret-token");
     expect(readFileSync(join(d, "project.db"), "utf8")).toBe("not really sqlite");
+    // The hub doesn't unpack raw/ to show a version, but the saved archive still carries it, with one porter.toml.
+    expect(existsSync(join(d, "raw"))).toBe(false);
+    const whole = mkdtempSync(join(tmp, "whole-"));
+    await extractTarZst(await getStream(v3.snapshotKey), whole);
+    expect(readFileSync(join(whole, "raw/pages/1.json"), "utf8")).toBe("{}");
+    expect(readFileSync(join(whole, "porter.toml"), "utf8")).toBe(toml);
     const media = await conn.db.select().from(versionMedia).where(eq(versionMedia.versionId, v3.id));
     expect(media.map((x) => x.sha256)).toEqual([m]);
     const [tok] = await conn.db

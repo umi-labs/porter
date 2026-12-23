@@ -46,7 +46,10 @@ export async function latestSnapshot(db: Db, projectId: string) {
 }
 export type Snapshot = NonNullable<Awaited<ReturnType<typeof latestSnapshot>>>;
 
-/** One version's extracted snapshot dir, cached by version id. */
+/** What the hub's pages read. raw/ alone can be tens of thousands of files, so the rest is never unpacked here. */
+const SHOWN = /^(porter\.toml|project\.db(-wal|-shm)?|reports(\/.*)?)$/;
+
+/** One version's extracted snapshot dir (only the files in SHOWN), cached by version id. */
 export async function versionDir(v: { id: string; snapshotKey: string; snapshotSha256: string | null }) {
   const final = join(cacheDir(), v.id);
   // Single-flight per version: concurrent requests share one extraction. A failure clears the entry so the next request retries.
@@ -58,7 +61,7 @@ export async function versionDir(v: { id: string; snapshotKey: string; snapshotS
       const tmp = join(cacheDir(), `.tmp-${v.id}-${randomUUID()}`);
       try {
         const hash = createHash("sha256");
-        await extractTarZst(await getStream(v.snapshotKey), tmp, maxBytes(), hash);
+        await extractTarZst(await getStream(v.snapshotKey), tmp, maxBytes(), hash, (rel) => SHOWN.test(rel));
         if (v.snapshotSha256 && hash.digest("hex") !== v.snapshotSha256) {
           throw new Error("stored snapshot does not match its checksum");
         }
