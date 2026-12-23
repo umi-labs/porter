@@ -66,11 +66,12 @@ const slugFor = (ref: string) => {
  * Creates the Porter project for a Foundry site, or finds the one already linked to it (idempotent on `ref`).
  * Adds the given members (an invitation for anyone without a Porter account) and, with `destination`, commits a
  * version whose porter.toml points at that Payload site, with the API key as the PAYLOAD_API_KEY run secret.
- * Staff only (Foundry calls it with its service key).
+ * Staff only (Foundry calls it with its service key), and as staff: a project linked by hand in Porter doesn't
+ * have the service user as a member.
  */
-export async function linkFoundry(db: Db, actor: Actor, input: unknown) {
+export async function linkFoundry(db: Db, caller: Actor, input: unknown) {
   const body = parse(schemas.link, input);
-  if (!(await svc.isStaff(db, actor))) throw new HttpError(403, "Only staff can link Foundry sites");
+  const actor = await svc.staffActor(db, caller);
 
   let p = await byRef(db, body.ref);
   const created = !p;
@@ -124,11 +125,15 @@ const ignoreConflict = (e: unknown) => {
   if (!(e instanceof HttpError && e.status === 409)) throw e;
 };
 
-/** The linked project's migration status for Foundry's site panel; `{ linked: false }` when nothing is linked. */
-export async function foundryStatus(db: Db, actor: Actor, rawRef: string | null) {
+/**
+ * The linked project's migration status for Foundry's site panel; `{ linked: false }` when nothing is linked.
+ * Staff (Foundry's service user) can read any linked project; anyone else must be a member.
+ */
+export async function foundryStatus(db: Db, caller: Actor, rawRef: string | null) {
   const ref = parse(schemas.ref, rawRef ?? "");
   const p = await byRef(db, ref);
   if (!p) return { linked: false as const };
+  const actor = (await svc.isStaff(db, caller)) ? await svc.staffActor(db, caller) : caller;
   await access(db, actor, p.slug, "view_raw", { archivedOk: true });
   const snap = await latestSnapshot(db, p.id);
   const lastRun = (await listRuns(db, actor, p.slug, 1))[0] ?? null;

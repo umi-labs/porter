@@ -167,6 +167,31 @@ describe("linking a hand-made project to a Foundry site", () => {
     const r = await linkFoundry(conn.db, bot, { ref: "acolyte/website", name: "Acolyte" });
     expect(r).toMatchObject({ slug: "hand-made", created: false });
   });
+  test("Foundry's service user can read and set up a hand-linked project without being a member", async () => {
+    const isMember = async () => {
+      const [p] = await conn.db.select().from(project).where(eq(project.slug, "hand-made"));
+      const m = await conn.db.select().from(projectMember).where(eq(projectMember.projectId, p.id));
+      return m.some((x) => x.userId === bot.id);
+    };
+    expect(await isMember()).toBe(false);
+    expect(await foundryStatus(conn.db, bot, "acolyte/website")).toMatchObject({
+      linked: true,
+      slug: "hand-made",
+      version: null,
+    });
+    const r = await linkFoundry(conn.db, bot, {
+      ref: "acolyte/website",
+      name: "Acolyte",
+      destination: { url: "https://www.acolyte.test" },
+    });
+    expect(r).toMatchObject({ slug: "hand-made", created: false, version: 1 });
+    expect(await foundryStatus(conn.db, bot, "acolyte/website")).toMatchObject({
+      destination_host: "www.acolyte.test",
+      last_run: null,
+    });
+    expect(await isMember()).toBe(false);
+    expect(await status(foundryStatus(conn.db, { id: "outsider" }, "acolyte/website"))).toBe(404);
+  });
   test("a bad ref is 400; a ref another project has is 409; non-staff get 403/404", async () => {
     expect(await status(setFoundryRef(conn.db, dev, "hand-made", "not a ref"))).toBe(400);
     await createProject(conn.db, dev, { name: "Second", slug: "second" });
