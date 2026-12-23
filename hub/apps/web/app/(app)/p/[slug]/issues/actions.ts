@@ -1,7 +1,7 @@
 "use server";
 import { getDb } from "@porter-hub/db";
 import { revalidatePath } from "next/cache";
-import { resolveIssue, skipItem, undoResolution, unskipItem } from "@/lib/issue-actions";
+import { resolveIssue, skipItems, undoResolution, unskipItem } from "@/lib/issue-actions";
 import { HttpError } from "@/lib/projects";
 import { requireUser } from "@/lib/session";
 
@@ -19,11 +19,11 @@ async function run(slug: string, f: () => Promise<{ number: number } | unknown>)
 }
 const s = (f: FormData, k: string) => String(f.get(k) ?? "");
 
-/** Adds `[[skip]]` for the item to porter.toml (a new version). */
+/** Adds `[[skip]]` for each `sourceId` in the form to porter.toml (one new version). */
 export async function skip(slug: string, _prev: ActionState, f: FormData) {
   const user = await requireUser();
   return run(slug, () =>
-    skipItem(getDb(), user, slug, { sourceId: s(f, "sourceId"), reason: s(f, "reason") }),
+    skipItems(getDb(), user, slug, { sourceIds: f.getAll("sourceId").map(String), reason: s(f, "reason") }),
   );
 }
 

@@ -11,6 +11,7 @@ import { requireUser } from "@/lib/session";
 import { issueFilter, pageNum } from "@/lib/snapshot-reader";
 import { IssuesView, NoSnapshot, orStatus } from "@/lib/view-parts";
 import { loadProject } from "@/lib/views";
+import { skip } from "./actions";
 import { IssueActions } from "./issue-actions";
 
 export const dynamic = "force-dynamic";
@@ -69,6 +70,7 @@ export default async function Issues({
           view={sp.view === "all" ? "all" : "groups"}
           pending={pending}
           skipped={skipped}
+          bulkSkip={canEdit ? skip.bind(null, slug) : undefined}
           actions={
             canEdit
               ? (r) => (

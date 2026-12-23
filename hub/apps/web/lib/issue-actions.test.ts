@@ -19,7 +19,7 @@ import { skipEntries } from "@porter-hub/porter/config";
 import { packTarZst } from "@porter-hub/storage/tar";
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { pendingResolutions, resolveIssue, skipItem, undoResolution, unskipItem } from "./issue-actions";
+import { pendingResolutions, resolveIssue, skipItems, undoResolution, unskipItem } from "./issue-actions";
 import { HttpError } from "./projects";
 import { cancelRun, createRun } from "./runs";
 import { versionDir } from "./snapshot-reader";
@@ -104,10 +104,10 @@ afterAll(async () => {
 
 describe("skip an item", () => {
   test("adds and removes [[skip]] as new versions, keeping comments", async () => {
-    const input = { sourceId: "drafts.f3bf1d41", reason: "Duplicate draft; ask client" };
-    expect(await status(skipItem(conn.db, as("viewer"), "acme", input))).toBe(403);
-    expect(await status(skipItem(conn.db, as("dev"), "acme", { ...input, reason: " " }))).toBe(400);
-    expect(await skipItem(conn.db, as("dev"), "acme", input)).toEqual({ number: 2 });
+    const input = { sourceIds: ["drafts.f3bf1d41"], reason: "Duplicate draft; ask client" };
+    expect(await status(skipItems(conn.db, as("viewer"), "acme", input))).toBe(403);
+    expect(await status(skipItems(conn.db, as("dev"), "acme", { ...input, reason: " " }))).toBe(400);
+    expect(await skipItems(conn.db, as("dev"), "acme", input)).toEqual({ number: 2 });
     const t = await tomlNow();
     expect(t.startsWith(TOML.trimEnd())).toBe(true);
     expect(skipEntries(t)).toEqual([{ id: "drafts.f3bf1d41", reason: "Duplicate draft; ask client" }]);
@@ -121,9 +121,23 @@ describe("skip an item", () => {
     expect((await tomlNow()).trimEnd()).toBe(TOML.trimEnd());
   });
 
+  test("skips several with one reason in one version, each once", async () => {
+    const before = (await latest()).number;
+    expect(await status(skipItems(conn.db, as("dev"), "acme", { sourceIds: [], reason: "gone" }))).toBe(400);
+    const sourceIds = ["a", 'b "quoted"', "a"];
+    expect(await skipItems(conn.db, as("dev"), "acme", { sourceIds, reason: "gone" })).toEqual({
+      number: before + 1,
+    });
+    expect(skipEntries(await tomlNow())).toEqual([
+      { id: "a", reason: "gone" },
+      { id: 'b "quoted"', reason: "gone" },
+    ]);
+    expect((await latest()).message).toBe("skipped 2 items on the hub");
+  });
+
   test("refused while a run is active", async () => {
     const r = await createRun(conn.db, as("dev"), "acme", { stages: ["analyse"] });
-    expect(await status(skipItem(conn.db, as("dev"), "acme", { sourceId: "x", reason: "y" }))).toBe(409);
+    expect(await status(skipItems(conn.db, as("dev"), "acme", { sourceIds: ["x"], reason: "y" }))).toBe(409);
     await cancelRun(conn.db, as("dev"), "acme", r.id);
   });
 });
