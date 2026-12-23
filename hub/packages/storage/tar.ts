@@ -38,13 +38,14 @@ const capBytes = (limit: number, what: string, seen: { n: number }) =>
  * Streams a tar.zst (zstd -> tar parser -> files) into `dest`; memory stays O(chunk), the event loop is never blocked.
  * Only regular files and directories are accepted: a symlink, hardlink or device entry, an absolute path or a
  * `..` rejects the whole archive. The cap counts bytes actually decompressed and written, not sizes the archive declares.
- * If `hash` is given it is fed the compressed bytes.
+ * If `hash` is given it is fed the compressed bytes. `keep(rel)` false leaves a file off the disk (still checked).
  */
 export async function extractTarZst(
   source: Buffer | Readable,
   dest: string,
   limit = maxBytes(),
   hash?: ReturnType<typeof createHash>,
+  keep: (rel: string) => boolean = () => true,
 ) {
   const root = resolve(dest);
   await mkdir(root, { recursive: true });
@@ -76,7 +77,8 @@ export async function extractTarZst(
       }
       if (!rel || !out.startsWith(root + sep))
         throw new Error(`unsafe path in snapshot: ${JSON.stringify(name)}`);
-      if (type === "directory") {
+      if (!keep(rel)) entry.resume();
+      else if (type === "directory") {
         await mkdir(out, { recursive: true, mode: 0o755 });
         entry.resume();
       } else {
@@ -91,6 +93,47 @@ export async function extractTarZst(
   } catch (e) {
     input.destroy();
     extract.destroy();
+    throw e;
+  }
+}
+
+/**
+ * Copies a tar.zst to `out` with the file `name` holding `body` instead, entry by entry without unpacking: a
+ * project can have tens of thousands of raw files, and an edit to porter.toml changes none of them. `hash` is fed
+ * the source's compressed bytes. `name` is added if the archive has none.
+ */
+export async function replaceInTarZst(
+  source: Readable,
+  out: string,
+  name: string,
+  body: Buffer,
+  hash?: ReturnType<typeof createHash>,
+) {
+  if (hash) source.on("data", (c) => hash.update(c));
+  const extract = tar.extract();
+  const pack = tar.pack();
+  const read = pipeline(
+    source,
+    createZstdDecompress(),
+    capBytes(maxBytes() + 1024 * 1024, "snapshot", { n: 0 }),
+    extract,
+  );
+  const write = pipeline(pack, createZstdCompress(), createWriteStream(out));
+  const walk = (async () => {
+    pack.entry({ name, mode: 0o644 }, body);
+    for await (const entry of extract) {
+      if (safeName(entry.header.name) === name) entry.resume();
+      else await pipeline(entry, pack.entry(entry.header));
+    }
+    pack.finalize();
+  })();
+  try {
+    await Promise.all([read, walk, write]);
+  } catch (e) {
+    source.destroy();
+    extract.destroy();
+    pack.destroy();
+    await write.catch(() => {});
     throw e;
   }
 }

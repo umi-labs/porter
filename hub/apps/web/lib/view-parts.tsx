@@ -917,6 +917,7 @@ export function IssuesView({
   filter = {},
   view,
   pending,
+  skipped,
   actions,
 }: {
   snap: Snapshot;
@@ -928,10 +929,17 @@ export function IssuesView({
   view?: "groups" | "all";
   /** Resolutions made on the hub that the next run applies, by issue id (shown in place of porter's). */
   pending?: Map<string, { resolution: string; note: string }>;
+  /** Source ids in porter.toml's skip list: their open issues go with the next run. */
+  skipped?: Set<string>;
   /** Per-row actions (staff who can edit). */
   actions?: (row: { id: string; sourceId: string | null; itemTitle: string | null }) => ReactNode;
 }) {
   const p = issuesPage(snap.dir, page, full, filter);
+  const waiting = (r: { id?: string; sourceId?: string | null; resolution?: string }) =>
+    (r.id ? pending?.get(r.id) : undefined) ??
+    (r.resolution === "open" && r.sourceId && skipped?.has(r.sourceId)
+      ? { resolution: "skipped", note: "In porter.toml's skip list" }
+      : undefined);
   if (!p) return <Missing snap={snap} />;
   const triage = full && view !== "all";
   const params = {
@@ -1079,7 +1087,7 @@ export function IssuesView({
                             </td>
                             <td>{stageLabel(r.stage)}</td>
                             <td>
-                              <IssueResolution pending={pending?.get(r.id)} value={r.resolution} />
+                              <IssueResolution pending={waiting(r)} value={r.resolution} />
                             </td>
                             {actions && (
                               <td className="max-sm:ml-auto sm:py-1 sm:text-right">{actions(r)}</td>
@@ -1208,10 +1216,7 @@ export function IssuesView({
                   {full && <td>{"stage" in r ? stageLabel(r.stage as string) : ""}</td>}
                   {full && (
                     <td>
-                      <IssueResolution
-                        pending={r.id ? pending?.get(r.id) : undefined}
-                        value={r.resolution ?? ""}
-                      />
+                      <IssueResolution pending={waiting(r)} value={r.resolution ?? ""} />
                     </td>
                   )}
                   {full && actions && (

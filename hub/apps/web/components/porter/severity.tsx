@@ -41,6 +41,7 @@ const RES: Record<string, string> = {
   "fixed-by-rerun": "Fixed by re-run",
   "handled-manually": "Handled manually",
   "wont-fix": "Won’t fix",
+  skipped: "Skipped",
 };
 
 /**

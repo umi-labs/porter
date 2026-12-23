@@ -16,13 +16,13 @@ import {
   wayOf,
 } from "@porter-hub/porter/config";
 import { encryptSecret, secretNameProblem } from "@porter-hub/porter/secrets";
-import { packTarZst } from "@porter-hub/storage/tar";
+import { packTarZst, replaceInTarZst } from "@porter-hub/storage/tar";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "./permissions";
 import { type Actor, access, audit, HttpError, parse, type Tx } from "./projects";
 import { versionDir } from "./snapshot-reader";
-import { deleteObject, keys, putFile } from "./storage";
+import { deleteObject, getStream, keys, putFile } from "./storage";
 import { latestOf, refuseWhileRunning } from "./versions";
 
 /** An http(s) URL without credentials (porter refuses `user:pass@` too). */
@@ -255,8 +255,12 @@ export async function commitToml(
   let committed = false;
   try {
     const out = join(tmp, "snapshot.tar.zst");
-    if (baseDir) await packTarZst(baseDir, out, () => false, { "porter.toml": Buffer.from(toml) });
-    else {
+    if (base) {
+      const h = createHash("sha256");
+      await replaceInTarZst(await getStream(base.snapshotKey), out, "porter.toml", Buffer.from(toml), h);
+      if (base.snapshotSha256 && h.digest("hex") !== base.snapshotSha256)
+        throw new Error("stored snapshot does not match its checksum");
+    } else {
       const dir = join(tmp, "project");
       await mkdir(dir);
       await writeFile(join(dir, "porter.toml"), toml);
